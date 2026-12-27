@@ -347,8 +347,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           child: Column(
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(
-                    24, MediaQuery.paddingOf(context).top + 74, 24, 6),
+                // Audit 5/6: below the reserved header row, top
+                // is just breathing room under it.
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 6),
                 child: header,
               ),
               const Expanded(child: PlaylistsBody(bottomPadding: 196)),
@@ -377,8 +378,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       BtResourceMode.low.value ? 0 : 520),
                   slivers: [
                     SliverPadding(
-                      padding: EdgeInsets.fromLTRB(24,
-                          MediaQuery.paddingOf(context).top + 74, 24, 0),
+                      // Audit 5/6: below the reserved header row.
+                      padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
                       sliver: SliverToBoxAdapter(child: header),
                     ),
                     ...tracksAsync.when(

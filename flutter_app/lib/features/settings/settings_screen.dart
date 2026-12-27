@@ -75,9 +75,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         // 196 bottom: clear of mini-player + folding bar, same as
         // Home/Library (140 left the last rows under the bar).
-        // Item 7: starts below floating logo, scrolls beneath it.
-        padding: EdgeInsets.fromLTRB(
-            22, MediaQuery.paddingOf(context).top + 70, 22, 196),
+        // Audit 5/6: below the reserved header row, top is just
+        // breathing room under it.
+        padding: const EdgeInsets.fromLTRB(22, 18, 22, 196),
         children: [
           // Design v2 (09-settings-patreon): black glass top card, BT
           // logo, terracotta Patreon pill, URL under it.

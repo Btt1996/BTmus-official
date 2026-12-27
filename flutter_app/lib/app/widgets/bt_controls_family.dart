@@ -49,7 +49,6 @@ BorderRadius _flowRadius(double r) => BorderRadius.only(
 // ---------------------------------------------------------------------------
 
 const _soft = Color(0xFF7FB3D5);
-const _softLight = Color(0xFFB9D9EC);
 const _bright = BtFlowColors.blueCurrentBright;
 const _current = BtFlowColors.blueCurrent;
 const _deep = BtFlowColors.blueDeep;
@@ -57,61 +56,58 @@ const _crimson = BtFlowColors.crimson;
 
 /// One oil recipe: a base liquid plus swimming blobs (colour, weight).
 /// Weight is blob radius as a fraction of the button's short side —
-/// the dominant pair is simply the two heaviest blobs. Every transport
-/// button contains ALL colours; only the dominants differ (item 9).
+/// the heaviest blob is the button's ONE clear dominant colour
+/// (4.3.1 item 8: no white wash — ivory is only a faint trace in
+/// prev/next/play, absent elsewhere; symbols carry the ivory).
 /// Menu specs carry NO ivory: only text/symbols are white (item 10).
 class BtOilSpec {
   const BtOilSpec(this.base, this.blobs);
   final Color base;
   final List<(Color, double)> blobs;
 
-  /// Shuffle: white + red dominant.
-  static const shuffle = BtOilSpec(_ivory, [
-    (_ivory, 0.95),
-    (_red, 0.82),
-    (_bright, 0.40),
-    (_deep, 0.36),
+  /// Shuffle (4.3.1 item 8): deep blue dominant, red accent,
+  /// ivory symbol. No ivory in the oil.
+  static const shuffle = BtOilSpec(_deep, [
+    (_darkBlue, 0.95),
+    (_deep, 0.80),
+    (_red, 0.55),
+    (_bright, 0.42),
   ]);
 
-  /// Previous: two blues dominant.
+  /// Previous: blue dominant (bright + current), ivory only a
+  /// trace (0.32 -> 0.12, 4.3.1 item 8).
   static const previous = BtOilSpec(_darkBlue, [
     (_bright, 0.88),
     (_current, 0.84),
-    (_ivory, 0.32),
+    (_ivory, 0.12),
     (_red, 0.30),
   ]);
 
-  /// Middle: the exact BT oil bubble — ivory / bright / deep /
-  /// crimson, all heavy, NO white dot.
+  /// Middle: the BT oil bubble — all colours present, but BLUE
+  /// dominant and ivory cut 0.80 -> 0.35 (4.3.1 item 8), NO white dot.
   static const bubble = BtOilSpec(_current, [
-    (_ivory, 0.80),
-    (_bright, 0.84),
-    (_deep, 0.82),
-    (_red, 0.82),
+    (_bright, 0.95),
+    (_deep, 0.80),
+    (_red, 0.68),
+    (_ivory, 0.35),
   ]);
 
-  /// Next: blue + red dominant.
+  /// Next: blue dominant, red accent, ivory only a trace
+  /// (0.32 -> 0.12, 4.3.1 item 8).
   static const next = BtOilSpec(_darkBlue, [
-    (_current, 0.86),
-    (_red, 0.84),
-    (_ivory, 0.32),
-    (_bright, 0.38),
+    (_current, 0.92),
+    (_red, 0.72),
+    (_ivory, 0.12),
+    (_bright, 0.42),
   ]);
 
-  /// Repeat: soft blue + red dominant.
-  static const repeat = BtOilSpec(_soft, [
-    (_softLight, 0.88),
-    (_red, 0.78),
-    (_deep, 0.34),
-    (_ivory, 0.32),
-  ]);
-
-  /// Large "Player options" pill: mostly red, others floating,
-  /// no white in the oil.
-  static const options = BtOilSpec(_crimson, [
-    (_red, 1.05),
-    (_bright, 0.52),
-    (_deep, 0.58),
+  /// Repeat (4.3.1 item 8): darker soft blue (0xFF3E7CB1) dominant,
+  /// red accent, ivory only a trace. No pale wash.
+  static const repeat = BtOilSpec(Color(0xFF3E7CB1), [
+    (Color(0xFF3E7CB1), 0.92),
+    (_red, 0.62),
+    (_deep, 0.45),
+    (_ivory, 0.12),
   ]);
 
   // Menu option dominants (item 10): each option its own pair,
@@ -144,7 +140,7 @@ class BtOilSpec {
   // Item 6 (2026-12-27): BT Connect soft blue + red, Jam red +
   // bright blue — own dominants, still no white in the oil.
   static const menuConnect = BtOilSpec(_soft, [
-    (_softLight, 0.82),
+    (_soft, 0.82),
     (_crimson, 0.72),
     (_deep, 0.48),
   ]);
@@ -163,11 +159,17 @@ class BtOilSpec {
     (_deep, 0.42),
   ]);
 
-  /// Lyrics: deep green oil (Glide green family).
-  static const lyricsGreen = BtOilSpec(Color(0xFF115C33), [
-    (Color(0xFF1E8A4C), 0.88),
-    (Color(0xFF0B3D2E), 0.70),
-    (_bright, 0.38),
+  /// Lyrics (4.3.1 items 3+10): symbol-only button, deep-sea blue
+  /// dominant with bright blue and a small crimson accent — the
+  /// player's own blue->red palette, NO green, no ivory in the oil.
+  /// Chosen over green so it matches the seek/transport family and
+  /// stays distinct from Like (red) and the top chevron (deep blue
+  /// with a heavier bright blob) by its darker deep-sea base.
+  static const lyrics = BtOilSpec(BtFlowColors.deepSea, [
+    (_darkBlue, 0.92),
+    (_bright, 0.74),
+    (_red, 0.38),
+    (_deep, 0.58),
   ]);
 
   /// Player top-left chevron: deep blue oil.
@@ -192,7 +194,7 @@ enum BtOilShape {
   /// Breathing, gently deforming bubble (play/pause middle).
   bubble,
 
-  /// Wide pill, tight bottom-left corner (options / menu rows).
+  /// Wide pill, tight bottom-left corner (menu rows).
   pill,
 }
 

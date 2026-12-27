@@ -164,17 +164,23 @@ class ScanDataService {
     final candidates = result.candidates;
     final plausible = candidates.where((c) => c.score >= 35).take(6).toList();
     if (plausible.isEmpty) {
-      if (result.failedSources.length >= 2) {
+      // 4.3.1 (audit item 4): never a silent/vague failure — the
+      // real per-source reasons ride in the message Ahmed sees.
+      final reasons = result.sourceErrors.isEmpty
+          ? ''
+          : ' ${result.sourceErrors.join(' · ')}';
+      if (result.failedSources.isNotEmpty && candidates.isEmpty) {
         return ScanResult(ScanOutcome.sourceError,
             message:
-                'Cover sources unreachable (${result.failedSources.join(', ')}). '
+                'Cover sources could not answer.$reasons '
                 'Check connection and try again. Nothing was changed.');
       }
       return ScanResult(ScanOutcome.notFound,
-          message: result.failedSources.isEmpty
-              ? 'No cover found for this song. Nothing was changed.'
-              : 'No cover found (${result.failedSources.join(', ')} unreachable). '
-                  'Try again later. Nothing was changed.');
+          message: candidates.isEmpty
+              ? 'No cover found for this song.$reasons Nothing was changed.'
+              : 'No confident cover match for this song '
+                  '(best score ${candidates.first.score}/100).$reasons '
+                  'Nothing was changed.');
     }
     final top = plausible.first;
     final margin = plausible.length < 2 ? 100 : top.score - plausible[1].score;

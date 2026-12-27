@@ -417,11 +417,11 @@ class _IslandEdgePainter extends CustomPainter {
 /// The player's room: the song's own liquids in the sea behind it,
 /// on the same dark base as the island. The dominant colour glows
 /// from the top, the accent pools low and small, the fixed pale
-/// liquid breathes faintly at the top, v2 wave bands roll along the
-/// bottom, and a dark fall keeps
-/// ivory text readable. A real cover is decoded tiny (64 px) and
-/// blurred once inside a [RepaintBoundary] under the same fall and
-/// waves — never a live full-screen blur of a full-resolution image.
+/// liquid breathes faintly at the top and a dark fall keeps
+/// ivory text readable. (4.3.1 item 8: the wavy bands along the
+/// bottom are removed.) A real cover is decoded tiny (64 px) and
+/// blurred once inside a [RepaintBoundary] under the same fall —
+/// never a live full-screen blur of a full-resolution image.
 class BttArtworkRoom extends StatelessWidget {
   final String? artworkPath;
   final String? artworkUrl;
@@ -551,48 +551,10 @@ class BttArtworkRoom extends StatelessWidget {
               ),
             ),
           ),
-          // The v2 wave bands along the foot of the screen.
-          const Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 190,
-            child: CustomPaint(painter: _RoomWavesPainter()),
-          ),
         ],
       ),
     );
   }
-}
-
-/// Three rolling bands — BT blue, terracotta, near-black — the
-/// `.waves` SVG from screens.html, as paths.
-class _RoomWavesPainter extends CustomPainter {
-  const _RoomWavesPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    void band(double y, double lift, Color color) {
-      final w = size.width;
-      final path = Path()
-        ..moveTo(-40, y)
-        ..quadraticBezierTo(w * 0.18, y - lift, w * 0.38, y - lift * 0.1)
-        ..quadraticBezierTo(w * 0.58, y + lift * 0.5, w * 0.78, y - lift * 0.2)
-        ..quadraticBezierTo(w * 0.92, y - lift * 0.55, w + 40, y)
-        ..lineTo(w + 40, size.height)
-        ..lineTo(-40, size.height)
-        ..close();
-      canvas.drawPath(path, Paint()..color = color);
-    }
-
-    band(size.height * 0.52, 42, const Color(0x596D2797));
-    band(size.height * 0.70, 36, const Color(0x47C04D36));
-    band(size.height * 0.86, 30, const Color(0x8C0A0A09));
-  }
-
-  @override
-  bool shouldRepaint(_RoomWavesPainter old) => false;
 }
 
 /// Paints one generated liquid island: dominant pour, accent pool,

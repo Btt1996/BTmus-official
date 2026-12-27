@@ -10,34 +10,55 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Btmus opening + permanent chrome header (Ahmed items 1/14/18,
-/// 2026-12-25).
+/// BTmus opening + permanent chrome header (Ahmed items 1/14/18,
+/// 2026-12-25; audit items 5/6/7, 2026-12-27).
 ///
-/// The BT lockup starts centred over a curtain, glides to the top-left
-/// corner and STAYS: logo with "by Taboubi Ahmed ©" small beneath it,
-/// inside the logo's own frame (beginning/end aligned), NO coloured
-/// lines, no band, no separating line — it melts into the screen
-/// (transparent, ink follows the effective brightness). Total height
-/// stays well under 10% of the screen. The shell hides it only while
-/// the fullscreen player sheet is up (see app.dart observer).
+/// RESERVED header row, not an overlay: app.dart places this widget
+/// in a Column ABOVE the Navigator, so sub-screen AppBars (back
+/// button + title) get their own separate space below it and can
+/// never be covered by the logo or the controls — the old floating
+/// overlay hid exactly those. The row itself is fully transparent
+/// (the living sea / cover field shows through): NO board, NO band,
+/// NO line, NO fade. Height is the top safe inset +
+/// [headerContentHeight]; content below never scrolls under it.
+/// The shell collapses the row to height 0 only while the
+/// fullscreen player sheet is up (see app.dart observer), so the
+/// player stays fullscreen.
 ///
-/// Top-right (item 18): a drawn sun/moon theme control (dark / light /
-/// system, wired to [BtThemeChoice]) and, beside it, a drawn RAM chip
-/// showing live memory use, refreshed every 3 s, paused in
-/// light-on-resources mode; tapping it offers clear-cache.
+/// The BT lockup starts centred, glides once to the top-left corner
+/// of the row and STAYS static forever (logo ~84 wide with
+/// "Taboubi Ahmed" small beneath it, exactly the logo's width).
+///
+/// Top-right: THREE separate drawn mode buttons — sun = light,
+/// moon = dark, half-filled circle = custom (system) — wired to
+/// [BtThemeChoice.setChoice] and persisted there, the selected one
+/// on a filled oily disc; beside them the RAM chip showing live
+/// memory use, refreshed every 3 s, paused in light-on-resources
+/// mode; tapping it offers clear-cache.
 class OpeningLockup extends StatefulWidget {
   const OpeningLockup(
       {super.key,
       this.glideDelay = const Duration(milliseconds: 350),
-      this.curtain = true});
+      this.curtain = true,
+      this.navigatorKey});
+
+  /// Header row content height below the top safe inset. The row's
+  /// total height is `MediaQuery.padding.top + headerContentHeight`.
+  static const double headerContentHeight = 58;
+
+  /// The header lives in MaterialApp.builder, ABOVE the Navigator,
+  /// so its own context has no Navigator ancestor: the RAM sheet
+  /// must be shown through the app Navigator (which also puts the
+  /// sheet below the header row, as intended). Null in isolated
+  /// widget tests, where the header sits inside a Navigator already
+  /// and its own context is used.
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   /// Fix 2 (Ahmed 2026-12-27): the opening glide plays ONCE per app
-  /// run. The shell hides this header over the fullscreen player
-  /// with Visibility(maintainState: false), which unmounts it; on
-  /// return a fresh State replayed centre -> corner, so the logo
-  /// moved when switching screens. This flag survives remounts:
-  /// after the first settle the corner lockup renders static
-  /// (plain Positioned, no AnimatedPositioned/AnimatedSwitcher)
+  /// run. This flag survives remounts (the header row collapses
+  /// over the fullscreen player and any remount must not replay
+  /// centre -> corner): after the first settle the corner lockup
+  /// renders static — no AnimatedPositioned/AnimatedSwitcher —
   /// forever, whatever tab/screen is shown. Opening unchanged.
   static bool _openingPlayed = false;
 
@@ -84,8 +105,7 @@ class _OpeningLockupState extends State<OpeningLockup> {
     super.didChangeDependencies();
     // Reduced motion settles instantly; record it as played so
     // turning animations back on cannot replay the glide.
-    if (MediaQuery.disableAnimationsOf(context) ||
-        BtResourceMode.low.value) {
+    if (MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value) {
       // Minimal experience: no opening glide, logo starts settled.
       OpeningLockup._openingPlayed = true;
       _settled = true;
@@ -104,108 +124,109 @@ class _OpeningLockupState extends State<OpeningLockup> {
     final reduce =
         MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final settled = _settled || reduce;
+    final isStatic = _static || reduce;
     final size = MediaQuery.sizeOf(context);
     final safe = MediaQuery.paddingOf(context);
     final top = safe.top + 6;
     final cornerLeft = safe.left + 14;
     final light = Theme.of(context).brightness == Brightness.light;
-    // Plain Stack, NOT Positioned.fill: caller owns positioning.
-    // Returning Positioned from here broke when wrapped in
-    // IgnorePointer/Visibility (ParentDataWidget -> grey error veil).
+    final controls = _TopRightControls(
+      light: light,
+      navigatorKey: widget.navigatorKey,
+    );
+    // Reserved transparent header ROW (audit 5/6): [lockup] ...
+    // [sun][moon][custom][RAM]. No decoration at all — the sea /
+    // field behind the shell Column shows through. The lockup slot
+    // keeps its width during the opening glide (placeholder), so
+    // the row geometry never changes when the logo lands.
+    final headerRow = SizedBox(
+      key: const ValueKey('bt-header-row'),
+      height: safe.top + OpeningLockup.headerContentHeight,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(cornerLeft, top, safe.right + 10, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: _Lockup.compactWidth,
+              child: isStatic
+                  // Settled for good: plain static lockup, no
+                  // animation widgets at all — tab switches,
+                  // scroll, rebuilds and remounts cannot move it.
+                  ? IgnorePointer(
+                      child: _Lockup(compact: true, light: light),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            // Top-right controls fade in once settled so the
+            // opening composition stays clean; static afterwards.
+            // Expanded + scaleDown: at large text scales the RAM
+            // label grows; the controls shrink to fit the row
+            // instead of overflowing it or colliding with the
+            // lockup. At normal scale nothing is scaled.
+            Expanded(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: isStatic
+                        ? controls
+                        : AnimatedOpacity(
+                            opacity: settled ? 1.0 : 0.0,
+                            duration: reduce
+                                ? Duration.zero
+                                : const Duration(milliseconds: 400),
+                            child: IgnorePointer(
+                              ignoring: !settled,
+                              child: controls,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (isStatic) return headerRow;
+    // Opening only: the big logo starts screen-centre and glides
+    // into the row's corner slot. It paints outside the row's
+    // bounds (Clip.none) over the content below, exactly like the
+    // old overlay did, but only for this one glide; the row space
+    // is reserved from the first frame, so nothing underneath
+    // shifts when it lands. Coordinates are screen coordinates
+    // because the header row sits at the very top of the shell.
     return Stack(
-        children: [
-          // Item 7 (Ahmed 2026-12-27): no top board/bar. The lockup
-          // and moon/RAM float pinned over scrolling content; this
-          // soft fluid fade (field colour dissolving to transparent)
-          // is the only thing behind them, so text scrolling under
-          // fades softly — never a hard two-colour split, never a
-          // boundary crossing text. Pointer-transparent.
-          if (settled)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: safe.top + 92,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0, 0.55, 1],
-                      colors: [
-                        (light
-                                ? const Color(0xFF84A7C0)
-                                : const Color(0xFF052138))
-                            .withValues(alpha: 0.52),
-                        (light
-                                ? const Color(0xFF84A7C0)
-                                : const Color(0xFF052138))
-                            .withValues(alpha: 0.26),
-                        (light
-                                ? const Color(0xFF84A7C0)
-                                : const Color(0xFF052138))
-                            .withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
+      clipBehavior: Clip.none,
+      children: [
+        headerRow,
+        AnimatedPositioned(
+          duration: const Duration(milliseconds: 800),
+          curve: Curves.easeOutCubic,
+          left: settled ? cornerLeft : size.width / 2 - 115,
+          top: settled ? top : size.height / 2 - 55,
+          width: settled ? _Lockup.compactWidth : 230,
+          onEnd: () {
+            if (settled && mounted) setState(() => _static = true);
+          },
+          child: IgnorePointer(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 500),
+                child: KeyedSubtree(
+                  key: ValueKey(settled),
+                  child: _Lockup(compact: settled, light: light),
                 ),
-              ),
-            ),
-          if (_static || reduce)
-            // Settled for good: plain Positioned, no animation
-            // widgets at all — tab switches, scroll, rebuilds and
-            // remounts cannot move the logo.
-            Positioned(
-              left: cornerLeft,
-              top: top,
-              width: 96,
-              child: IgnorePointer(
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: _Lockup(compact: true, light: light),
-                ),
-              ),
-            )
-          else
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 800),
-              curve: Curves.easeOutCubic,
-              left: settled ? cornerLeft : size.width / 2 - 115,
-              top: settled ? top : size.height / 2 - 55,
-              width: settled ? 96 : 230,
-              onEnd: () {
-                if (settled && mounted) setState(() => _static = true);
-              },
-              child: IgnorePointer(
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 500),
-                    child: KeyedSubtree(
-                      key: ValueKey(settled),
-                      child: _Lockup(compact: settled, light: light),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // Item 18 top-right controls, only once settled so the
-          // opening composition stays clean.
-          Positioned(
-            top: top,
-            right: safe.right + 10,
-            child: AnimatedOpacity(
-              opacity: settled ? 1.0 : 0.0,
-              duration:
-                  reduce ? Duration.zero : const Duration(milliseconds: 400),
-              child: IgnorePointer(
-                ignoring: !settled,
-                child: _TopRightControls(light: light),
               ),
             ),
           ),
-        ],
+        ),
+      ],
     );
   }
 }
@@ -214,6 +235,9 @@ class _Lockup extends StatelessWidget {
   const _Lockup({required this.compact, required this.light});
   final bool compact;
   final bool light;
+
+  /// Compact logo width: 40 tall at the mark's 900x431 ratio.
+  static const double compactWidth = 40 * 900 / 431;
 
   String get _logo => light
       ? 'assets/images/bt_logo_black.png'
@@ -250,6 +274,9 @@ class _Lockup extends StatelessWidget {
     if (!compact) return logo; // intro: BT logo ONLY
     // Corner (U9/U14): "Taboubi Ahmed" small under BT, exactly the
     // logo's width, integrated — no band, no separate area.
+    // Total height 40 + 2 + 10 = 52, so with the row's 6 top offset
+    // the lockup ends exactly at the reserved row's bottom edge
+    // (headerContentHeight 58) and never touches content below.
     final w = height * 900 / 431;
     return SizedBox(
       width: w,
@@ -259,20 +286,23 @@ class _Lockup extends StatelessWidget {
         children: [
           logo,
           const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.fitWidth,
-            child: Text(
-              'Taboubi Ahmed',
-              maxLines: 1,
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
-                decoration: TextDecoration.none,
-                color: light
-                    ? const Color(0xFF141413)
-                    : const Color(0xFFFAF9F5),
+          SizedBox(
+            height: 10,
+            child: FittedBox(
+              fit: BoxFit.fitWidth,
+              alignment: Alignment.topCenter,
+              child: Text(
+                'Taboubi Ahmed',
+                maxLines: 1,
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.4,
+                  decoration: TextDecoration.none,
+                  color:
+                      light ? const Color(0xFF141413) : const Color(0xFFFAF9F5),
+                ),
               ),
             ),
           ),
@@ -282,11 +312,15 @@ class _Lockup extends StatelessWidget {
   }
 }
 
-/// Item 18: theme (sun/moon) + RAM, top-right, melted into the screen
-/// (no container, no band). Drawn icons only.
+/// Audit item 7: THREE separate mode buttons (sun = light, moon =
+/// dark, half-filled circle = custom/system) + RAM chip, top-right
+/// of the reserved header row. No container, no band; the selected
+/// mode sits on a filled oily disc, the others are muted ink.
+/// Drawn icons only.
 class _TopRightControls extends StatefulWidget {
-  const _TopRightControls({required this.light});
+  const _TopRightControls({required this.light, this.navigatorKey});
   final bool light;
+  final GlobalKey<NavigatorState>? navigatorKey;
   @override
   State<_TopRightControls> createState() => _TopRightControlsState();
 }
@@ -342,8 +376,13 @@ class _TopRightControlsState extends State<_TopRightControls> {
 
   Future<void> _openRamSheet() async {
     _readRss();
+    // The header is above the Navigator (MaterialApp.builder), so
+    // this context alone cannot present a sheet; go through the
+    // app Navigator when the shell gave us its key. The sheet then
+    // lives inside the Navigator, below the header row.
+    final sheetContext = widget.navigatorKey?.currentContext ?? context;
     await showModalBottomSheet<void>(
-      context: context,
+      context: sheetContext,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => _RamSheet(
         rssBytes: _rssBytes,
@@ -353,72 +392,131 @@ class _TopRightControlsState extends State<_TopRightControls> {
     _readRss();
   }
 
+  /// One 36px mode button. Selected: filled oily disc (deep blue
+  /// flowing to crimson at the rim, BT oil family) with ivory ink;
+  /// unselected: no disc, muted ink. Symbol only on screen; the
+  /// semantic label names the mode and its selected state.
+  Widget _modeButton({
+    required String choiceValue,
+    required String keyName,
+    required String label,
+    required _ChromeIconKind kind,
+    required bool selected,
+  }) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        key: ValueKey(keyName),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          unawaited(BtThemeChoice.setChoice(choiceValue));
+        },
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: selected
+              ? const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    stops: [0, 0.62, 1],
+                    colors: [
+                      Color(0xFF14648F),
+                      Color(0xFF052138),
+                      Color(0xFF8B192E),
+                    ],
+                  ),
+                )
+              : null,
+          child: Center(
+            child: CustomPaint(
+              size: const Size(20, 20),
+              painter: _ChromeIconPainter(
+                kind: kind,
+                color: selected
+                    ? const Color(0xFFFAF9F5)
+                    : _ink.withValues(alpha: 0.55),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
       valueListenable: BtThemeChoice.choice,
       builder: (context, choice, _) {
-        final kind = switch (choice) {
-          'light' => _ChromeIconKind.sun,
-          'system' => _ChromeIconKind.system,
-          _ => _ChromeIconKind.moon,
-        };
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              button: true,
-              // Fix 3: one tap cycles moon -> sun -> half-and-half.
-              label:
-                  'Theme: $choice. Tap for ${BtThemeChoice.nextChoice(choice)}',
-              child: InkWell(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  unawaited(BtThemeChoice.cycle());
-                },
-                borderRadius: BorderRadius.circular(999),
-                child: Padding(
-                  padding: const EdgeInsets.all(9),
-                  // Real drawn icon per state (Ahmed: no emoji, no
-                  // glyph, no icon-font substitute).
-                  child: CustomPaint(
-                    size: const Size(23, 23),
-                    painter: _ChromeIconPainter(kind: kind, color: _ink),
-                  ),
-                ),
+        final selected = BtThemeChoice.normalize(choice);
+        // Material ancestor for the InkWells: the header sits in
+        // MaterialApp.builder above the Navigator, where no route
+        // Scaffold provides one. Transparency keeps the row melted
+        // into the sea — no board appears.
+        return Material(
+          type: MaterialType.transparency,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _modeButton(
+                choiceValue: BtThemeChoice.light,
+                keyName: 'theme-light-button',
+                label: 'Light mode',
+                kind: _ChromeIconKind.sun,
+                selected: selected == BtThemeChoice.light,
               ),
-            ),
-            const SizedBox(width: 2),
-            Semantics(
-              button: true,
-              label: 'Memory use $_ramLabel. Tap for cache options',
-              child: InkWell(
-                onTap: _openRamSheet,
-                borderRadius: BorderRadius.circular(999),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.memory_rounded, size: 20, color: _ink),
-                      const SizedBox(width: 5),
-                      Text(
-                        _ramLabel,
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          decoration: TextDecoration.none,
-                          color: _ink.withValues(alpha: 0.9),
+              _modeButton(
+                choiceValue: BtThemeChoice.dark,
+                keyName: 'theme-dark-button',
+                label: 'Dark mode',
+                kind: _ChromeIconKind.moon,
+                selected: selected == BtThemeChoice.dark,
+              ),
+              _modeButton(
+                choiceValue: BtThemeChoice.system,
+                keyName: 'theme-system-button',
+                label: 'Custom (system) mode',
+                kind: _ChromeIconKind.system,
+                selected: selected == BtThemeChoice.system,
+              ),
+              const SizedBox(width: 2),
+              Semantics(
+                button: true,
+                label: 'Memory use $_ramLabel. Tap for cache options',
+                child: InkWell(
+                  key: const ValueKey('ram-chip'),
+                  onTap: _openRamSheet,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.memory_rounded, size: 19, color: _ink),
+                        const SizedBox(width: 4),
+                        Text(
+                          _ramLabel,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.none,
+                            color: _ink.withValues(alpha: 0.9),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -537,10 +635,12 @@ class _RamSheetState extends State<_RamSheet> {
 
 enum _ChromeIconKind { sun, moon, system }
 
-/// Drawn theme icons (Ahmed fix 3: real drawn icon per state, never
-/// emoji/glyph/icon-font). Moon = thick crescent (~75% moon, never
-/// a full disc), sun = disc with rays, system = half crescent moon
-/// (left) / half sun with rays (right).
+/// Drawn mode icons (never emoji/glyph/icon-font). Sun = disc with
+/// rays (light), moon = thick crescent (~75% moon, never a full
+/// disc; dark), system/custom = a ring whose left half is filled
+/// — the classic auto/contrast mark, distinct from both sun and
+/// moon at 20px (the old half-moon/half-sun only existed as the
+/// single cycling button Ahmed rejected).
 class _ChromeIconPainter extends CustomPainter {
   const _ChromeIconPainter({required this.kind, required this.color});
   final _ChromeIconKind kind;
@@ -550,8 +650,7 @@ class _ChromeIconPainter extends CustomPainter {
   /// offset keeps ~75% of the moon — a fat crescent, not a sliver
   /// and not a full moon.
   Path _crescent(Offset c, double r) {
-    final outer = Path()
-      ..addOval(Rect.fromCircle(center: c, radius: r * 0.86));
+    final outer = Path()..addOval(Rect.fromCircle(center: c, radius: r * 0.86));
     final bite = Path()
       ..addOval(Rect.fromCircle(
         center: c + Offset(r * 0.46, -r * 0.34),
@@ -560,14 +659,10 @@ class _ChromeIconPainter extends CustomPainter {
     return Path.combine(PathOperation.difference, outer, bite);
   }
 
-  void _sun(Canvas canvas, Offset c, double r, Paint fill, Paint ray,
-      {bool rightHalfOnly = false}) {
+  void _sun(Canvas canvas, Offset c, double r, Paint fill, Paint ray) {
     canvas.drawCircle(c, r * 0.40, fill);
     for (var i = 0; i < 8; i++) {
       final a = i * math.pi / 4;
-      // Right half keeps the rays pointing right/up-right/down-right
-      // (and the verticals, clipped by the caller's half clip).
-      if (rightHalfOnly && math.cos(a) < -0.01) continue;
       final dir = Offset(math.cos(a), math.sin(a));
       canvas.drawLine(c + dir * r * 0.58, c + dir * r * 0.90, ray);
     }
@@ -589,16 +684,25 @@ class _ChromeIconPainter extends CustomPainter {
       case _ChromeIconKind.moon:
         canvas.drawPath(_crescent(c, r), fill);
       case _ChromeIconKind.system:
-        // Left half: crescent moon. Right half: sun. One vertical
-        // seam through the centre so it reads half-and-half.
-        canvas.save();
-        canvas.clipRect(Rect.fromLTRB(0, 0, c.dx, size.height));
-        canvas.drawPath(_crescent(c, r), fill);
-        canvas.restore();
-        canvas.save();
-        canvas.clipRect(Rect.fromLTRB(c.dx, 0, size.width, size.height));
-        _sun(canvas, c, r, fill, ray, rightHalfOnly: true);
-        canvas.restore();
+        // Custom/system: ring with the left half filled. The
+        // filled semicircle is drawn first, then the ring stroke
+        // over it, so the outline stays one clean circle.
+        final ringRadius = r * 0.78;
+        canvas.drawArc(
+          Rect.fromCircle(center: c, radius: ringRadius),
+          math.pi / 2, // start at the bottom…
+          math.pi, // …sweep through the left side to the top
+          true,
+          fill,
+        );
+        canvas.drawCircle(
+          c,
+          ringRadius,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = size.width * 0.09,
+        );
     }
   }
 

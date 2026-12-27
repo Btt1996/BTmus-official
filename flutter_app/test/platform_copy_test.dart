@@ -83,15 +83,15 @@ void main() {
   test('User-Agent is platform-derived and current', () {
     expect(
       const PlatformCopy(CopyPlatform.android).userAgent,
-      'BttMusic/4.3.0 (Android; Flutter)',
+      'BttMusic/4.3.1 (Android; Flutter)',
     );
     expect(
       const PlatformCopy(CopyPlatform.ios).userAgent,
-      'BttMusic/4.3.0 (iOS; Flutter)',
+      'BttMusic/4.3.1 (iOS; Flutter)',
     );
     expect(
       const PlatformCopy(CopyPlatform.other).userAgent,
-      'BttMusic/4.3.0 (Flutter)',
+      'BttMusic/4.3.1 (Flutter)',
     );
   });
 

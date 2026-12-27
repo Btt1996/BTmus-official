@@ -372,7 +372,7 @@ void main() {
   });
 
   group('CoverSearchService.search', () {
-    test('merges, scores, sorts desc, dedups by cover URL', () async {
+    test('chain: plausible first source wins, scores/sorts/dedups within it (4.3.1)', () async {
       const query = CoverQuery(
         title: 'Voyager',
         artist: 'Daft Punk',
@@ -421,11 +421,12 @@ void main() {
       ]);
 
       final results = await service.search(query);
-      expect(results, hasLength(3));
-      expect(results.first.coverUrl, 'https://img.example/deezer.jpg');
+      // 4.3.1 chain: first source already plausible, fallback
+      // (deezer.jpg) never runs — scan no longer waits on slow
+      // sources after a hit.
+      expect(results, hasLength(2));
+      expect(results.first.coverUrl, 'https://img.example/shared.jpg');
       expect(results.first.score, 100);
-      expect(results[1].coverUrl, 'https://img.example/shared.jpg');
-      expect(results[1].source, 'musicbrainz');
       expect(results.last.coverUrl, 'https://img.example/other.jpg');
       final scores = results.map((c) => c.score).toList();
       expect(scores, orderedEquals([...scores]..sort((a, b) => b - a)));
@@ -483,6 +484,77 @@ void main() {
       final r = await src.search(const CoverQuery(title: 'Voyager', artist: 'Daft Punk'));
       expect(seen, ['Daft Punk Voyager', 'Voyager']);
       expect(r, isNotEmpty);
+    });
+  });
+
+
+  group('4.3.1 scan chain (audit item 4)', () {
+    test('plausible primary hit stops the chain; slow fallback never runs',
+        () async {
+      final slow = _FakeSource(const []);
+      final svc = CoverSearchService(sources: [
+        _FakeSource(const [
+          CoverCandidate(
+            title: 'Voyager',
+            artist: 'Daft Punk',
+            album: 'Discovery',
+            coverUrl: 'https://img.example/a.jpg',
+            source: 'itunes',
+          ),
+        ]),
+        slow,
+      ]);
+      final r = await svc.searchDetailed(
+          const CoverQuery(title: 'Voyager', artist: 'Daft Punk'));
+      expect(r.candidates, isNotEmpty);
+      expect(r.candidates.first.score, greaterThanOrEqualTo(35));
+      expect(slow.calls, 0);
+    });
+
+    test('real per-source errors surface, chain continues past failure',
+        () async {
+      final svc = CoverSearchService(sources: [
+        _FakeSource(const [], error: StateError('HTTP 503 from iTunes')),
+        _FakeSource(const [
+          CoverCandidate(
+            title: 'Voyager',
+            artist: 'Daft Punk',
+            album: '',
+            coverUrl: 'https://img.example/b.jpg',
+            source: 'deezer',
+          ),
+        ]),
+      ]);
+      final r = await svc.searchDetailed(
+          const CoverQuery(title: 'Voyager', artist: 'Daft Punk'));
+      expect(r.candidates, isNotEmpty);
+      expect(r.failedSources, hasLength(1));
+      expect(r.sourceErrors.single, contains('HTTP 503'));
+    });
+
+    test('oversized 600x600 cover retries the 300x300 variant', () async {
+      final seen = <String>[];
+      final svc = CoverSearchService(
+        sources: const [],
+        fetch: (uri, {headers = const {}, maxBytes = 0}) async {
+          seen.add(uri.toString());
+          if (uri.toString().contains('600x600')) {
+            throw const SafeUrlException('That file is larger than the limit.');
+          }
+          return SafeFetchResult(
+              bytes: _jpegBytes(300, 300), finalUrl: uri);
+        },
+      );
+      final cover = await svc.downloadCover(const CoverCandidate(
+        title: 'Voyager',
+        artist: 'Daft Punk',
+        album: '',
+        coverUrl: 'https://is1.example/600x600bb.jpg',
+        source: 'itunes',
+      ));
+      expect(cover.mimeType, 'image/jpeg');
+      expect(seen, hasLength(2));
+      expect(seen.last, contains('300x300'));
     });
   });
 
@@ -574,9 +646,11 @@ class _FakeSource implements CoverSource {
 
   final List<CoverCandidate> candidates;
   final Object? error;
+  int calls = 0;
 
   @override
   Future<List<CoverCandidate>> search(CoverQuery query) async {
+    calls++;
     if (error != null) throw error!;
     return candidates;
   }

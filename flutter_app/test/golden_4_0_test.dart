@@ -331,19 +331,26 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 500));
     }
-    // Closed: one button, no four-option list.
-    expect(find.byKey(const ValueKey('player-options-button')), findsOneWidget);
-    expect(find.byKey(const ValueKey('player-options-panel')), findsNothing);
-    expect(find.text('Equaliser'), findsNothing);
-    // Ahmed: Lyrics pill where Scan data was; Scan data only in panel.
-    expect(find.byKey(const ValueKey('player-lyrics-button')), findsOneWidget);
-    expect(find.text('Scan data of song'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('player-options-button')));
+    // 4.3.1 (Ahmed audit 9+10): NO Player options button. Queue /
+    // Equalizer / Scan-data are symbol-only buttons in the volume
+    // row; Lyrics is a smaller symbol-only button; everything else
+    // lives behind the top three-dots ('More' sheet).
+    expect(find.byKey(const ValueKey('player-options-button')), findsNothing);
+    expect(find.byKey(const ValueKey('player-more-panel')), findsNothing);
+    for (final key in [
+      'player-queue-button',
+      'player-equalizer-button',
+      'player-scan-button',
+      'player-lyrics-button',
+      'player-more-button',
+    ]) {
+      expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
+    }
+    await tester.tap(find.byKey(const ValueKey('player-more-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    // Open: panel with all four functions.
-    expect(find.byKey(const ValueKey('player-options-panel')), findsOneWidget);
-    for (final label in ['Queue', 'Lyrics', 'Equaliser', 'Volume', 'Scan data of song', 'BT Connect', 'Jam']) {
+    expect(find.byKey(const ValueKey('player-more-panel')), findsOneWidget);
+    for (final label in ['Lyrics', 'Volume', 'BT Connect', 'Jam', 'Send to cloud provider', 'Boost & limiter', 'Smart Remix']) {
       expect(find.text(label), findsWidgets, reason: label);
     }
     await expectLater(find.byType(MaterialApp),

@@ -187,9 +187,9 @@ class _ImportCenterScreenState extends ConsumerState<ImportCenterScreen> {
         // Always scrollable: the cards fit most screens, and a swipe
         // must still register for the folding bar.
         physics: const AlwaysScrollableScrollPhysics(),
-        // Item 7: starts below floating logo, scrolls beneath it.
-        padding: EdgeInsets.fromLTRB(
-            22, MediaQuery.paddingOf(context).top + 70, 22, 176),
+        // Audit 5/6: below the reserved header row, top is just
+        // breathing room under it.
+        padding: const EdgeInsets.fromLTRB(22, 18, 22, 176),
         children: [
           const V2Head(
             eyebrow: 'Import',

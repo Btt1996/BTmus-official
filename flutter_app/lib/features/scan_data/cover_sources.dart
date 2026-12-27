@@ -112,9 +112,15 @@ abstract class CoverSource {
 }
 
 class CoverSearchResult {
-  const CoverSearchResult(this.candidates, {this.failedSources = const []});
+  const CoverSearchResult(this.candidates,
+      {this.failedSources = const [], this.sourceErrors = const []});
   final List<CoverCandidate> candidates;
   final List<String> failedSources;
+
+  /// Real per-source failure reasons ("iTunes: HTTP 503 ..."),
+  /// shown to Ahmed instead of a silent empty result (4.3.1 audit
+  /// item 4: scan data "no longer works" with no visible reason).
+  final List<String> sourceErrors;
 }
 
 /// Loose variants first; unknown artist dropped; 'Artist - Title'
@@ -500,47 +506,72 @@ class CoverSearchService {
   Future<List<CoverCandidate>> search(CoverQuery query) async =>
       (await searchDetailed(query)).candidates;
 
+  /// 4.3.1 (audit item 4): sources run as a primary->fallback
+  /// CHAIN, not all-at-once. The old Future.wait made a fast iTunes
+  /// hit wait for MusicBrainz's throttled queue and 30s timeouts, so
+  /// scanning felt dead even when the primary had already answered.
+  /// Now: custom sources first, then iTunes, Deezer, MusicBrainz;
+  /// the first source with a plausible candidate (score >= 35, the
+  /// sheet's threshold) wins and slower fallbacks never run. A
+  /// failing source records its REAL error and the chain continues.
+  /// Each source is capped at [sourceTimeout] so one hung route
+  /// cannot stall the scan.
+  static const Duration sourceTimeout = Duration(seconds: 15);
+
   Future<CoverSearchResult> searchDetailed(CoverQuery query) async {
     final failed = <String>[];
-    final results = await Future.wait([
-      for (final source in _sources)
-        source.search(query).then(
-          (candidates) => candidates,
-          onError: (_) {
-            failed.add(source.name);
-            return const <CoverCandidate>[];
-          },
-        ),
-    ]);
-
+    final errors = <String>[];
+    final collected = <CoverCandidate>[];
+    for (final source in _sources) {
+      List<CoverCandidate> candidates;
+      try {
+        candidates = await source.search(query).timeout(sourceTimeout);
+      } catch (e) {
+        failed.add(source.name);
+        errors.add('${source.name}: ${_shortError(e)}');
+        continue;
+      }
+      final scored = [
+        for (final c in candidates)
+          c.copyWith(
+            score: c.score > 0
+                ? c.score
+                : scoreCandidate(
+                    query,
+                    title: c.title,
+                    artist: c.artist,
+                    album: c.album,
+                    duration: c.durationSeconds,
+                  ),
+          ),
+      ];
+      collected.addAll(scored);
+      if (scored.any((c) => c.score >= 35)) break;
+    }
     final byUrl = <String, CoverCandidate>{};
-    for (final candidate in results.expand((list) => list)) {
-      final scored = candidate.copyWith(
-        score: scoreCandidate(
-          query,
-          title: candidate.title,
-          artist: candidate.artist,
-          album: candidate.album,
-          duration: candidate.durationSeconds,
-        ),
-      );
-      final key = scored.coverUrl.trim();
+    for (final candidate in collected) {
+      final key = candidate.coverUrl.trim();
       final existing = byUrl[key];
-      if (existing == null || scored.score > existing.score) {
-        byUrl[key] = scored;
+      if (existing == null || candidate.score > existing.score) {
+        byUrl[key] = candidate;
       }
     }
-
     final merged = byUrl.values.toList()
       ..sort((a, b) {
         final byScore = b.score.compareTo(a.score);
         if (byScore != 0) return byScore;
-        // MusicBrainz/Cover Art Archive wins ties over Deezer.
         final bySource = _sourceRank(a.source).compareTo(_sourceRank(b.source));
         if (bySource != 0) return bySource;
         return a.title.compareTo(b.title);
       });
-    return CoverSearchResult(merged, failedSources: failed);
+    return CoverSearchResult(merged,
+        failedSources: failed, sourceErrors: errors);
+  }
+
+  static String _shortError(Object e) {
+    var text = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.length > 160) text = '${text.substring(0, 160)}…';
+    return text;
   }
 
   static int _sourceRank(String source) =>
@@ -558,14 +589,33 @@ class CoverSearchService {
     if (uri == null || !uri.hasScheme) {
       throw FormatException('Invalid cover URL: ${candidate.coverUrl}');
     }
-    final result = await _fetch(
-      uri,
-      headers: const {
-        'User-Agent': coverUserAgent,
-        'Accept': 'image/jpeg,image/png',
-      },
-      maxBytes: coverMaxBytes,
-    );
+    // 4.3.1 (audit item 4): a 600x600 iTunes cover can exceed the
+    // 500KB cap and the whole scan then failed after a confident
+    // match. Retry once with the smaller artwork variant the same
+    // CDN serves (600->300, Deezer big->medium, CAA 500->250)
+    // before giving up; the cap itself stays (memory law).
+    SafeFetchResult result;
+    try {
+      result = await _fetch(
+        uri,
+        headers: const {
+          'User-Agent': coverUserAgent,
+          'Accept': 'image/jpeg,image/png',
+        },
+        maxBytes: coverMaxBytes,
+      );
+    } catch (e) {
+      final smaller = _smallerCoverUri(uri);
+      if (smaller == null) rethrow;
+      result = await _fetch(
+        smaller,
+        headers: const {
+          'User-Agent': coverUserAgent,
+          'Accept': 'image/jpeg,image/png',
+        },
+        maxBytes: coverMaxBytes,
+      );
+    }
     final bytes = Uint8List.fromList(result.bytes);
     if (bytes.length > coverMaxBytes) {
       throw FormatException(
@@ -574,6 +624,21 @@ class CoverSearchService {
     }
     final mimeType = _validateImage(bytes);
     return (bytes: bytes, mimeType: mimeType);
+  }
+
+  static Uri? _smallerCoverUri(Uri uri) {
+    final text = uri.toString();
+    for (final (from, to) in const [
+      ('600x600', '300x300'),
+      ('cover_big', 'cover_medium'),
+      ('cover_xl', 'cover_big'),
+      ('front-500', 'front-250'),
+    ]) {
+      if (text.contains(from)) {
+        return Uri.tryParse(text.replaceAll(from, to));
+      }
+    }
+    return null;
   }
 
   /// Returns the MIME type from magic bytes after validating the

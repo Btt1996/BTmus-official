@@ -139,12 +139,12 @@ class HomeScreen extends ConsumerWidget {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
-                // 24 sides (v2 hero 26 / cards 22), top starts below
-                // the floating lockup, 196 bottom clear of bar.
-                // Item 7: content starts below the floating logo,
-                // then scrolls beneath it (no top board).
-                padding: EdgeInsets.fromLTRB(
-                    24, MediaQuery.paddingOf(context).top + 74, 24, 196),
+                // 24 sides (v2 hero 26 / cards 22), 196 bottom
+                // clear of bar. Audit 5/6: the reserved header row
+                // sits above this screen, so top is just breathing
+                // room under it — content never scrolls under the
+                // logo.
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 196),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     const _Eyebrow('Your music, alive'),

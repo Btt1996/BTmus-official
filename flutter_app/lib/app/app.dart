@@ -55,8 +55,7 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
   final ValueNotifier<bool> _playerSheetUp = ValueNotifier<bool>(false);
   late final _ChromeRouteObserver _chromeObserver =
       _ChromeRouteObserver(_playerSheetUp);
-  final GlobalKey<NavigatorState> _navigatorKey =
-      GlobalKey<NavigatorState>();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final BtMemoryPressure _memoryPressure = BtMemoryPressure();
   Timer? _stableTimer;
   late bool _showLaunchChoice = widget.showLaunchChoice;
@@ -250,93 +249,148 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
                       ? SystemUiOverlayStyle.dark
                       : SystemUiOverlayStyle.light,
                   child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: ColoredBox(
-                        // Field floor under the sea: deep-sea in
-                        // dark, the pale in-between base in light
-                        // (lightTokensFor bgObsidian) — never
-                        // basic black/white.
-                        color: brightness == Brightness.light
-                            ? const Color(0xFF84A7C0)
-                            : const Color(0xFF052138),
+                    children: [
+                      Positioned.fill(
+                        child: ColoredBox(
+                          // Field floor under the sea: deep-sea in
+                          // dark, the pale in-between base in light
+                          // (lightTokensFor bgObsidian) — never
+                          // basic black/white.
+                          color: brightness == Brightness.light
+                              ? const Color(0xFF84A7C0)
+                              : const Color(0xFF052138),
+                        ),
                       ),
-                    ),
-                    Positioned.fill(
-                      child: LivingSea(
-                        page: page,
-                        coverColour: coverColour,
-                        hasCurrentTrack: track != null,
-                        playing: playing,
-                        brightness: brightness,
+                      Positioned.fill(
+                        child: LivingSea(
+                          page: page,
+                          coverColour: coverColour,
+                          hasCurrentTrack: track != null,
+                          playing: playing,
+                          brightness: brightness,
+                        ),
                       ),
-                    ),
-                    // Item 7 (Ahmed 2026-12-27): the cover wash is a
-                    // FULL-SCREEN shell layer, same field behind the
-                    // header lockup, moon/RAM and the content. It used
-                    // to live inside each tab screen below the shell's
-                    // header clearance, so its top edge was a hard
-                    // two-colour split passing through "Taboubi Ahmed".
-                    // Colours unchanged — only where the field starts.
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: CoverWash(track: track),
+                      // Item 7 (Ahmed 2026-12-27): the cover wash is a
+                      // FULL-SCREEN shell layer, same field behind the
+                      // header lockup, moon/RAM and the content. It used
+                      // to live inside each tab screen below the shell's
+                      // header clearance, so its top edge was a hard
+                      // two-colour split passing through "Taboubi Ahmed".
+                      // Colours unchanged — only where the field starts.
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CoverWash(track: track),
+                        ),
                       ),
-                    ),
-                    // NO clearance padding here: padding the Navigator
-                    // inset every route/sheet (player top band U6,
-                    // empty top field U1). Clearance lives in
-                    // AppShell around the tab screens only.
-                    if (child != null) child,
-                    // Item 1: always on screen, hidden only over the
-                    // fullscreen player sheet.
-                    // Positioned.fill MUST be the direct Stack child:
-                    // OpeningLockup used to return Positioned.fill
-                    // itself, wrapped here in IgnorePointer/Visibility
-                    // -> ParentDataWidget misuse -> release
-                    // RenderErrorBox pale-grey veil + total touch
-                    // death (Ahmed 2026-12-25, root cause via Gemini).
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _playerSheetUp,
-                      builder: (context, playerUp, _) => Positioned.fill(
-                        child: IgnorePointer(
-                          ignoring: playerUp,
-                          child: Visibility(
-                            visible: !playerUp,
-                            child: const OpeningLockup(),
+                      // Audit 5/6/7 (Ahmed 2026-12-27): RESERVED
+                      // transparent header row ABOVE the Navigator,
+                      // not an overlay floating over every route.
+                      // The old overlay covered sub-screen AppBars
+                      // (logo over the title start + back button,
+                      // theme icon over the title end). Now the
+                      // Navigator/content sits BELOW the header row,
+                      // so every AppBar gets its own separate space
+                      // and can never be overlapped; content no
+                      // longer scrolls under the logo. The sea /
+                      // cover field behind this Stack shows through
+                      // the row — no board, band or line.
+                      // Top padding is removed for the Navigator so
+                      // AppBars/screens do not double-inset (the
+                      // header row already owns the safe top);
+                      // viewPadding is untouched, which is what the
+                      // fullscreen player's top inset reads.
+                      // Sheets/dialogs live inside the Navigator, so
+                      // they appear below the header — intended —
+                      // except the fullscreen player: while its
+                      // sheet is up the header collapses to height
+                      // 0 (short 220 ms animation, instant under
+                      // reduced motion / Minimal) so the player
+                      // stays truly fullscreen. The header stays
+                      // mounted while collapsed (clipped, pointer-
+                      // and semantics-excluded), so its RAM timer
+                      // and the opening latch are undisturbed and
+                      // the logo returns static, never replaying.
+                      ValueListenableBuilder<bool>(
+                        valueListenable: _playerSheetUp,
+                        builder: (context, playerUp, _) {
+                          final headerHeight =
+                              MediaQuery.paddingOf(context).top +
+                                  OpeningLockup.headerContentHeight;
+                          final reduce =
+                              MediaQuery.disableAnimationsOf(context) ||
+                                  BtResourceMode.low.value;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // AnimatedContainer, not AnimatedSize:
+                              // AnimatedSize with Duration.zero
+                              // (reduced motion / Minimal) mutated
+                              // itself inside its own performLayout
+                              // when the height collapsed (caught by
+                              // header_row_test).
+                              AnimatedContainer(
+                                duration: reduce
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                height: playerUp ? 0 : headerHeight,
+                                child: ClipRect(
+                                  child: OverflowBox(
+                                    minHeight: headerHeight,
+                                    maxHeight: headerHeight,
+                                    alignment: Alignment.topCenter,
+                                    child: IgnorePointer(
+                                      ignoring: playerUp,
+                                      child: ExcludeSemantics(
+                                        excluding: playerUp,
+                                        child: OpeningLockup(
+                                          navigatorKey: _navigatorKey,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: MediaQuery.removePadding(
+                                  context: context,
+                                  removeTop: true,
+                                  child: child ?? const SizedBox.shrink(),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      // Onboarding above chrome: nothing may veil or
+                      // block its field/button (Ahmed 2026-12-25 touch
+                      // death). Charbon stays above it, body-box only.
+                      const FirstUseNameOverlay(),
+                      // Charbon (items 8+17): above the Navigator so he
+                      // is on TOP inside the fullscreen player too,
+                      // smaller there; hit-test only his body box.
+                      if (ref.watch(sharbonEnabledProvider))
+                        Positioned.fill(
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _playerSheetUp,
+                            builder: (context, playerUp, _) {
+                              final target = playerUp ? 0.65 : 1.0;
+                              if (charbonContextScale.value != target) {
+                                WidgetsBinding.instance
+                                    .addPostFrameCallback((_) {
+                                  charbonContextScale.value = target;
+                                });
+                              }
+                              return ValueListenableBuilder<SharbonModSettings>(
+                                valueListenable: sharbonModSettings,
+                                builder: (context, charbon, _) =>
+                                    CharbonInkOverlay(
+                                        sizeScale: charbon.sizeScale),
+                              );
+                            },
                           ),
                         ),
-                      ),
-                    ),
-                    // Onboarding above chrome: nothing may veil or
-                    // block its field/button (Ahmed 2026-12-25 touch
-                    // death). Charbon stays above it, body-box only.
-                    const FirstUseNameOverlay(),
-                    // Charbon (items 8+17): above the Navigator so he
-                    // is on TOP inside the fullscreen player too,
-                    // smaller there; hit-test only his body box.
-                    if (ref.watch(sharbonEnabledProvider))
-                      Positioned.fill(
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: _playerSheetUp,
-                          builder: (context, playerUp, _) {
-                            final target = playerUp ? 0.65 : 1.0;
-                            if (charbonContextScale.value != target) {
-                              WidgetsBinding.instance
-                                  .addPostFrameCallback((_) {
-                                charbonContextScale.value = target;
-                              });
-                            }
-                            return ValueListenableBuilder<SharbonModSettings>(
-                              valueListenable: sharbonModSettings,
-                              builder: (context, charbon, _) =>
-                                  CharbonInkOverlay(
-                                      sizeScale: charbon.sizeScale),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
+                    ],
                   ),
                 );
               },
@@ -409,8 +463,7 @@ class LaunchChoiceScreen extends StatelessWidget {
                 ),
                 child: const Text(
                   'Launch in Minimal experience',
-                  style: TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
               ),
               const SizedBox(height: 14),
@@ -426,8 +479,7 @@ class LaunchChoiceScreen extends StatelessWidget {
                 ),
                 child: const Text(
                   'Launch normally',
-                  style: TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w600),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
@@ -830,13 +882,12 @@ class _AppShellState extends ConsumerState<AppShell>
                 noteScrollNotification(n);
                 return handleFoldingBarScroll(_folding, n);
               },
-              // Item 7 (Ahmed 2026-12-27): NO top board/bar and no
-              // reserved header clearance — it ate screen space and
-              // its edge cut through "Taboubi Ahmed". Tab screens
-              // fill the whole height and scroll BENEATH the floating
-              // pinned logo + moon/RAM; each screen's own scroll
-              // padding only sets where content starts, then it
-              // travels under the soft header fade.
+              // Audit 5/6/7 (Ahmed 2026-12-27): the header is a
+              // reserved transparent row above the Navigator (see
+              // builder above) — still NO top board/bar/line, but
+              // tab screens now live below that row and never
+              // scroll under the logo; each screen's own top
+              // scroll padding is just breathing room under it.
               // Minimal experience (item 12): only the selected tab
               // screen is mounted — the other three (lists, covers,
               // controllers) leave memory entirely. Tradeoff, stated
@@ -846,9 +897,7 @@ class _AppShellState extends ConsumerState<AppShell>
                 children: BtResourceMode.low.value
                     ? [
                         for (var i = 0; i < _screens.length; i++)
-                          i == tabIdx
-                              ? _screens[i]
-                              : const SizedBox.shrink(),
+                          i == tabIdx ? _screens[i] : const SizedBox.shrink(),
                       ]
                     : _screens,
               ),
