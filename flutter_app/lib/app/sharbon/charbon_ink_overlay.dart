@@ -72,7 +72,8 @@ int charbonSheetTargetWidth({
   final maxPixels = maxDecodedBytes / 4;
   final budgetWidth =
       sheetWidth * math.sqrt(maxPixels / (sheetWidth * sheetHeight));
-  return math.min(desired, budgetWidth).clamp(64.0, sheetWidth).round();
+  // Floor, never round: rounding up can decode past the budget.
+  return math.min(desired, budgetWidth).floor().clamp(64, sheetWidth.toInt());
 }
 
 /// Decoded RGBA bytes of a sheet decoded at [targetWidth].

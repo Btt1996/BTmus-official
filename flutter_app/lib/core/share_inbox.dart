@@ -100,7 +100,7 @@ SharedInboxKind sharedInboxKindFor(String path) {
 String sharedInboxTitle(String path) {
   final name = sharedInboxOriginalName(path);
   final dot = name.lastIndexOf('.');
-  final title = (dot > 0 ? name.substring(0, dot) : name).trim();
+  final title = (dot >= 0 ? name.substring(0, dot) : name).trim();
   return title.isEmpty ? 'Shared audio' : title;
 }
 

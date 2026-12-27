@@ -514,7 +514,7 @@ class _JamSheetState extends State<_JamSheet> {
                   label: 'BTshare',
                 labelWidget: const BtshareWordmark(
                     height: 19, color: _ivory),
-                  sub: 'In your BT ecosystem — receives files from '
+                  sub: '${peer.hostLabel} — receives files from '
                       'BT Connect, cannot Jam',
                   onTap: null,
                 ),

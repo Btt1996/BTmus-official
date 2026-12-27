@@ -111,7 +111,8 @@ void main() {
       corrupted[corrupted.length - 1] ^= 0xff;
       final d1 = Aes128CbcDecryptor(key, iv)..add(corrupted);
       expect(d1.finish, throwsFormatException);
-      final d2 = Aes128CbcDecryptor(key, iv)..add(ct.sublist(0, 20));
+      final longCt = aes128CbcEncrypt(List<int>.filled(40, 7), key, iv);
+      final d2 = Aes128CbcDecryptor(key, iv)..add(longCt.sublist(0, 20));
       expect(d2.finish, throwsFormatException);
     });
 

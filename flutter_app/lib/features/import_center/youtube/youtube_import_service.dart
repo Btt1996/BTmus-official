@@ -466,7 +466,7 @@ class YoutubeImportService {
       final info = YoutubeVideoInfo(
         videoId: videoId,
         title: item.title,
-        artist: item.artist,
+        author: item.artist,
         durationSeconds: item.durationSeconds,
         thumbnailUrl: item.artworkUrl,
         streams: const [],

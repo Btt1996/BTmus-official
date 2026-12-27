@@ -631,7 +631,7 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                     fontSize: 16,
                     fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            const Text(
+            Text(
                 'Tap to reconnect. Connected providers stay '
                 'available across Btmus.',
                 style: _subStyle),
@@ -643,8 +643,12 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
     );
   }
 
-  static const _subStyle =
-      TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12.5, height: 1.4);
+  // Getter, not const/final: BttColors.textPrimary flips with the
+  // dark/light theme choice, so the style must re-read it per build.
+  static TextStyle get _subStyle => TextStyle(
+      color: BttColors.textPrimary.withValues(alpha: 0.62),
+      fontSize: 12.5,
+      height: 1.4);
 
   InputDecoration _input(String label, String hint) => InputDecoration(
         labelText: label,

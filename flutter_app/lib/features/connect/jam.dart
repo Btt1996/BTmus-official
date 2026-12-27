@@ -256,6 +256,8 @@ JamClockSample? jamClockSample({
   final rtt = (t3 - t0) - (t2 - t1);
   if (rtt < 0 || rtt > 10000 || t2 < t1) return null;
   final offset = ((t1 - t0) + (t2 - t3)) ~/ 2;
+  // Clocks more than a minute apart cannot be trusted for sync.
+  if (offset.abs() > 60000) return null;
   return JamClockSample(offsetMs: offset, rttMs: rtt, atHostMs: t3);
 }
 

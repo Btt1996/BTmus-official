@@ -15,7 +15,8 @@ void main() {
     });
 
     test('absurd or negative rtt is dropped, never averaged', () {
-      expect(jamClockSample(t0: 1000, t1: 900, t2: 901, t3: 1005), isNull);
+      expect(jamClockSample(t0: 1000, t1: 900000, t2: 900001, t3: 1005),
+          isNull);
       expect(
           jamClockSample(t0: 0, t1: 99999, t2: 99999, t3: 20000), isNull);
       expect(jamClockSample(t0: 0, t1: 100, t2: 50, t3: 60), isNull);
