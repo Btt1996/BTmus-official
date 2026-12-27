@@ -49,3 +49,5 @@ None of these are mandatory, and no placeholder URL is invented if omitted:
 - `INVIDIOUS_API_URL`: Single Invidious API origin or comma-separated failover list.
 
 All three can also be configured or tested live inside **Settings → X2 Backend & Multi-Provider Config** on iPhone.
+
+CI retry 2026-12-27: Run #62 Analyze & Test passed; macOS runner was not acquired (GitHub internal server error), so this commit re-triggers the IPA build.
