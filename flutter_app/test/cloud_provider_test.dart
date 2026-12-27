@@ -162,6 +162,19 @@ void main() {
           'https://cloud.example.com/parts/bass.wav');
     });
 
+    test('malformed job status body is a typed unreadable error', () {
+      expect(
+        () => parseCloudJobStatus('<html>nope</html>',
+            baseUrl: 'https://cloud.example.com'),
+        throwsA(isA<CloudProviderException>()),
+      );
+      expect(
+        () => parseCloudJobStatus('[1,2,3]',
+            baseUrl: 'https://cloud.example.com'),
+        throwsA(isA<CloudProviderException>()),
+      );
+    });
+
     test('error text prefers provider reason', () {
       expect(cloudErrorText(500, '{"error":"GPU out of memory"}'),
           'GPU out of memory');

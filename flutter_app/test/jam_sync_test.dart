@@ -120,6 +120,30 @@ void main() {
       expect(huge.action, JamCorrection.seek);
     });
 
+    test('correction target never overshoots the song duration', () {
+      // Host 200 ms from the end, hop lead alone would aim past it;
+      // a guest seek past duration completes/advances early.
+      final d = jamCorrectionDecision(
+        driftMs: -300,
+        hostPositionMs: 198000,
+        rttMs: 400,
+        msSinceLastFix: 99999,
+        playing: true,
+        durationMs: 198200,
+      );
+      expect(d.action, JamCorrection.seek);
+      expect(d.targetMs, 198200);
+      // Unknown duration keeps the uncapped lead behaviour.
+      final uncapped = jamCorrectionDecision(
+        driftMs: -300,
+        hostPositionMs: 198000,
+        rttMs: 400,
+        msSinceLastFix: 99999,
+        playing: true,
+      );
+      expect(uncapped.targetMs, 198000 + 200 + 30);
+    });
+
     test('no correction while paused', () {
       final d = jamCorrectionDecision(
         driftMs: 5000,

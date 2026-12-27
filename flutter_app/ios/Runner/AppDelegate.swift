@@ -182,6 +182,18 @@ import UIKit
       !url.lastPathComponent.hasPrefix(".")
         && (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
     }
+    // A share extension killed mid-copy leaves a `.partial-…` file
+    // (up to the 2 GB cap) that nothing else ever removes. Delete
+    // partials older than an hour — a live copy is never that old,
+    // and a fresh partial is left alone.
+    for url in urls where url.lastPathComponent.hasPrefix(".partial-") {
+      let modified = (try? url.resourceValues(
+        forKeys: [.contentModificationDateKey]).contentModificationDate)
+        ?? .distantPast
+      if Date().timeIntervalSince(modified) > 3600 {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
     let sorted = files.sorted { a, b in
       let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
       let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast

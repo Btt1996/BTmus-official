@@ -335,6 +335,7 @@ enum JamCorrection { none, seek }
   required int rttMs,
   required int msSinceLastFix,
   required bool playing,
+  int durationMs = 0,
 }) {
   const none = (action: JamCorrection.none, targetMs: 0);
   if (!playing) return none;
@@ -343,8 +344,14 @@ enum JamCorrection { none, seek }
   if (msSinceLastFix < jamFixCooldownMs && abs <= jamFixCooldownOverrideMs) {
     return none;
   }
-  final target = hostPositionMs + (rttMs ~/ 2) + 30;
-  return (action: JamCorrection.seek, targetMs: target < 0 ? 0 : target);
+  var target = hostPositionMs + (rttMs ~/ 2) + 30;
+  if (target < 0) target = 0;
+  // Never aim past the end of the song (Vishnu/Luna audit): near the
+  // end the hop lead alone overshoots, and a guest seek to/past the
+  // duration completes the track and advances the queue while the
+  // host is still finishing it. Unknown duration (0) = no cap.
+  if (durationMs > 0 && target > durationMs) target = durationMs;
+  return (action: JamCorrection.seek, targetMs: target);
 }
 
 /// Where one invited phone stands in a Jam session, shown honestly in

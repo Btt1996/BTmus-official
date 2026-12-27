@@ -80,6 +80,7 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _rebrowseTimer;
   Timer? _debounce;
   String? _instanceName;
+  bool _disposed = false;
   String _lastSignature = '';
   int _startFailures = 0;
 
@@ -195,7 +196,7 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   /// Guarded startup: no-op without a saved ID, safe to call repeatedly
   /// (after first frame, on resume, from the Connect screen).
   Future<void> startIfConfigured() async {
-    if (_starting || _node != null) return;
+    if (_disposed || _starting || _node != null) return;
     _starting = true;
     try {
       _connectId = await _identity.loadId();
@@ -224,6 +225,7 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _scheduleRetry() {
+    if (_disposed) return;
     _retryTimer?.cancel();
     final seconds = min(30, 2 << min(_startFailures++, 4));
     _retryTimer = Timer(Duration(seconds: seconds), () {
@@ -967,7 +969,10 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
         samples.add(JamDriftSample(
           peerId: peerId,
           label: status.name,
-          peerPositionMs: hostNow.positionMs + drift,
+          // drift already includes the clock-offset correction;
+          // JamDriftSample.driftMs subtracts half the RTT, so add it
+          // back here or the legacy sample under-reports by rtt/2.
+          peerPositionMs: hostNow.positionMs + drift + (rtt ~/ 2),
           leaderPositionMs: hostNow.positionMs,
           rttMs: rtt,
         ));
@@ -979,7 +984,14 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
             peerTitle.trim().toLowerCase() !=
                 hostRef.title.trim().toLowerCase();
         if (wrongTrack || peerPlaying != hostNow.playing) {
-          _jamSendCatchUp(peerId);
+          // Catch-up is a seek too: at most once per cooldown per
+          // peer, or a guest that stays diverged (local pause,
+          // buffering) gets reloaded/seeked every 2 s checker cycle.
+          if (nowMs - (_jamLastFixAtMs[peerId] ?? 0) >=
+              jamFixCooldownMs) {
+            _jamLastFixAtMs[peerId] = nowMs;
+            _jamSendCatchUp(peerId);
+          }
           if (wrongTrack) unawaited(_jamEnsureCurrent(peerId));
           _setJamPeer(status.copyWith(
               phase: JamPeerPhase.catchingUp,
@@ -994,16 +1006,25 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
           rttMs: rtt,
           msSinceLastFix: nowMs - (_jamLastFixAtMs[peerId] ?? 0),
           playing: hostNow.playing,
+          durationMs: hostNow.durationMs,
         );
         if (decision.action == JamCorrection.seek) {
           _jamLastFixAtMs[peerId] = nowMs;
+          // The +500 scheduling lead must not re-overshoot the end
+          // the decision just clamped to (seek past duration =
+          // guest completes/advances early).
+          var seekTargetMs = decision.targetMs + 500;
+          if (hostNow.durationMs > 0 &&
+              seekTargetMs > hostNow.durationMs) {
+            seekTargetMs = hostNow.durationMs;
+          }
           node.sendTo(
             peerId,
             'jam.control',
             JamControl(
               sessionId: sessionId,
               action: 'seek',
-              positionMs: decision.targetMs + 500,
+              positionMs: seekTargetMs,
               startAtHostMs: nowMs + 500,
               track: hostRef,
               nextTrack: _jamNextRef,
@@ -1484,7 +1505,8 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
               sourceLabel: 'BT Connect');
           final pos = body['positionMs'];
           if (pos is num && pos.toInt() > 0) {
-            await _handler.seek(Duration(milliseconds: pos.toInt()));
+            await _handler.seek(
+                Duration(milliseconds: _jamClampMs(pos.toInt(), local)));
           }
           reply('send.play.result', {'ok': true});
         } catch (e) {
@@ -1519,6 +1541,17 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
+  /// Clamp a Jam seek target to the local track's duration when it
+  /// is known: host-scheduled positions carry 700-1500 ms leads, so
+  /// near the end of a song they overshoot, and a seek to/past the
+  /// duration completes the track on this phone early.
+  int _jamClampMs(int positionMs, Track? track) {
+    final durationMs = (track?.durationSeconds ?? 0) * 1000;
+    if (positionMs < 0) return 0;
+    if (durationMs > 0 && positionMs > durationMs) return durationMs;
+    return positionMs;
+  }
+
   /// Guest: load [track] (queue primed with the next song when it is
   /// already here, so a late broadcast still advances), seek to
   /// [positionMs], and play at the shared start instant. The handler
@@ -1544,7 +1577,8 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
       await _handler.setTrackQueueAndPlay(queue, sourceLabel: 'Jam');
       await _handler.pause();
     }
-    await _handler.seek(Duration(milliseconds: positionMs));
+    await _handler
+        .seek(Duration(milliseconds: _jamClampMs(positionMs, track)));
     if (!playing) return;
     final startAtGuestMs = startAtHostMs + _jamGuestOffsetMs;
     final delayMs =
@@ -1552,8 +1586,8 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
     if (delayMs <= 0) {
       // Start instant already passed (slow load): play now and seek to
       // where the song should already be.
-      await _handler
-          .seek(Duration(milliseconds: positionMs - delayMs));
+      await _handler.seek(Duration(
+          milliseconds: _jamClampMs(positionMs - delayMs, track)));
       await _handler.play();
     } else {
       _jamGuestTimer = Timer(Duration(milliseconds: delayMs), () {
@@ -1568,7 +1602,9 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
         _jamGuestTimer?.cancel();
         await _handler.pause();
         if (control.positionMs > 0) {
-          await _handler.seek(Duration(milliseconds: control.positionMs));
+          await _handler.seek(Duration(
+              milliseconds:
+                  _jamClampMs(control.positionMs, _handler.currentTrack)));
         }
       case 'play':
       case 'seek':
@@ -1577,7 +1613,9 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
         if (ref == null) {
           // Position-only control on the current song.
           _jamGuestTimer?.cancel();
-          await _handler.seek(Duration(milliseconds: control.positionMs));
+          await _handler.seek(Duration(
+              milliseconds:
+                  _jamClampMs(control.positionMs, _handler.currentTrack)));
           if (control.action != 'seek' || _localState().playing) {
             final delayMs = control.startAtHostMs +
                 _jamGuestOffsetMs -
@@ -1643,6 +1681,7 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _teardownNetwork() async {
+    _retryTimer?.cancel();
     _stateTimer?.cancel();
     _rebrowseTimer?.cancel();
     _debounce?.cancel();
@@ -1694,7 +1733,15 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   @override
+  void notifyListeners() {
+    // Async work (startup, teardown, jam checks) can finish after
+    // dispose; notifying a disposed ChangeNotifier throws.
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _retryTimer?.cancel();
     unawaited(_teardownNetwork());
     super.dispose();

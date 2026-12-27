@@ -296,7 +296,16 @@ class CloudJobStatus {
 }
 
 CloudJobStatus parseCloudJobStatus(String body, {required String baseUrl}) {
-  final data = jsonDecode(body);
+  final Object? data;
+  try {
+    data = jsonDecode(body);
+  } on FormatException {
+    // Malformed JSON is the provider answering unreadably, same as
+    // a non-object body below — typed, never a raw FormatException
+    // leaking to the poller's generic handler.
+    throw const CloudProviderException(
+        'Cloud provider answered with something unreadable.');
+  }
   if (data is! Map) {
     throw const CloudProviderException(
         'Cloud provider answered with something unreadable.');
@@ -936,8 +945,28 @@ class CloudProviderService extends ChangeNotifier {
   List<CloudProviderEntry> _providers = const [];
   List<CloudJob> _jobs = const [];
   bool _loaded = false;
+  bool _disposed = false;
   bool _engineRunning = false;
   final Map<String, CloudCancelToken> _cancelTokens = {};
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  /// The provider wiring calls this on dispose (ref.onDispose). The
+  /// service owns no timers/sockets, but its engine loop and cancel
+  /// tokens must stop: a rebuilt provider resumes the same jobs, and
+  /// two engines polling one job would double-send/double-import.
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final token in _cancelTokens.values) {
+      token.cancel();
+    }
+    _cancelTokens.clear();
+    super.dispose();
+  }
 
   List<CloudProviderEntry> get providers => List.unmodifiable(_providers);
   List<CloudJob> get jobs => List.unmodifiable(_jobs);
@@ -1190,7 +1219,7 @@ class CloudProviderService extends ChangeNotifier {
   /// Sequential engine: one job at a time, oldest unfinished first,
   /// so progress Ahmed sees is real and his cloud is not flooded.
   Future<void> _runEngine() async {
-    if (_engineRunning || !_loaded) return;
+    if (_disposed || _engineRunning || !_loaded) return;
     _engineRunning = true;
     try {
       while (true) {
@@ -1201,7 +1230,7 @@ class CloudProviderService extends ChangeNotifier {
             break;
           }
         }
-        if (next == null) break;
+        if (next == null || _disposed) break;
         await _runJob(next);
       }
     } finally {
@@ -1237,6 +1266,10 @@ class CloudProviderService extends ChangeNotifier {
       _touch(job);
       await _saveJobs();
     } on CloudProviderException catch (e) {
+      // Disposed mid-job (provider rebuilt): leave the persisted
+      // stage untouched so the new service resumes this job instead
+      // of finding it cancelled/failed by our own teardown.
+      if (_disposed) return;
       if (cancelToken.isCancelled || job.stage == CloudJobStage.cancelled) {
         job.stage = CloudJobStage.cancelled;
       } else {
@@ -1246,6 +1279,7 @@ class CloudProviderService extends ChangeNotifier {
       _touch(job);
       await _saveJobs();
     } catch (e) {
+      if (_disposed) return;
       job.stage = cancelToken.isCancelled
           ? CloudJobStage.cancelled
           : CloudJobStage.failed;
