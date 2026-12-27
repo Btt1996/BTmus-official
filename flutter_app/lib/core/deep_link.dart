@@ -116,8 +116,9 @@ class BttNativeBridge {
     }
   }
 
-  /// 4.2 (Share Extension): absolute paths of audio files shared from
-  /// other apps, copied into the App Group inbox by ShareExtension.
+  /// Share Extension (item 11): absolute paths of audio files and
+  /// videos shared from other apps, copied into the App Group inbox
+  /// by ShareExtension. Dart deletes each path only after import.
   /// Empty on platforms/builds without the extension (or no bridge).
   Future<List<String>> sharedInboxPaths() async {
     try {

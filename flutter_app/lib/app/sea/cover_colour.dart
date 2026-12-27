@@ -383,12 +383,17 @@ File? localArtworkFile({String? artworkPath, String? artworkUrl}) {
 /// readAsBytes on an unbounded file was a jetsam risk per skip).
 const int coverColourMaxBytes = 8 * 1024 * 1024;
 
-Future<CoverRgb?> extractDominantColour(File file) async {
+/// Minimal experience reads at most this much cover just to tint
+/// the sea (item 12); bigger covers keep the deep-sea field.
+const int coverColourMaxBytesMinimal = 2 * 1024 * 1024;
+
+Future<CoverRgb?> extractDominantColour(File file,
+    {int maxBytes = coverColourMaxBytes}) async {
   ui.Codec? codec;
   ui.Image? image;
   try {
     final int length = await file.length();
-    if (length <= 0 || length > coverColourMaxBytes) return null;
+    if (length <= 0 || length > maxBytes) return null;
     final Uint8List bytes = await file.readAsBytes();
     if (bytes.isEmpty) return null;
     codec = await ui.instantiateImageCodec(
@@ -438,6 +443,7 @@ class CoverColourCache {
     required String trackId,
     String? artworkPath,
     String? artworkUrl,
+    int maxBytes = coverColourMaxBytes,
   }) {
     final String key = keyFor(
         trackId: trackId, artworkPath: artworkPath, artworkUrl: artworkUrl);
@@ -450,7 +456,7 @@ class CoverColourCache {
         localArtworkFile(artworkPath: artworkPath, artworkUrl: artworkUrl);
     final Future<CoverRgb?> future = file == null
         ? Future<CoverRgb?>.value(null)
-        : extractDominantColour(file);
+        : extractDominantColour(file, maxBytes: maxBytes);
     _entries[key] = future;
     while (_entries.length > capacity) {
       _entries.remove(_entries.keys.first);
@@ -467,4 +473,13 @@ class CoverColourCache {
   }
 
   void clear() => _entries.clear();
+
+  /// Keep only the [keep] most recent entries (Minimal toggle,
+  /// memory pressure). Entries are tiny; this is about not holding
+  /// futures for a whole library in a low-memory mode.
+  void trimTo(int keep) {
+    while (_entries.length > keep) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
 }

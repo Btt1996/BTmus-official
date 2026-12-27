@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 
 /// Sharbon — the user's black kitten — as a small vector silhouette.
 ///
@@ -225,11 +226,24 @@ class _SharbonIdleAnimationState extends State<SharbonIdleAnimation>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 9),
-    )..repeat();
+    );
+    BtResourceMode.low.addListener(_sync);
+    _sync();
+  }
+
+  void _sync() {
+    if (!mounted) return;
+    if (BtResourceMode.low.value) {
+      _controller.stop(); // Minimal: Sharbon sits still on the track
+      _controller.value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
   void dispose() {
+    BtResourceMode.low.removeListener(_sync);
     _controller.dispose();
     super.dispose();
   }

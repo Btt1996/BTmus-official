@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -24,9 +25,26 @@ import 'package:btmu/features/lyrics/lyrics_service.dart';
 import 'package:btmu/features/lyrics/lyrics_view.dart';
 import 'package:btmu/features/player/up_next_sheet.dart';
 import 'package:btmu/features/scan_data/scan_data_sheet.dart';
+// 4.3 Jam lane (item 6): BT Connect + Jam sheets. Separable — the
+// options-container redesign only needs to keep the two rows below.
+import 'package:btmu/features/connect/connect_providers.dart';
+import 'package:btmu/features/connect/jam_options_sheet.dart';
+import 'package:btmu/features/cloud_provider/cloud_provider_ui.dart';
 import 'package:btmu/features/smart_remix/smart_remix_screen.dart';
 
 enum _PlayerTab { player, lyrics }
+
+/// Status-bar inset for the player's top controls (Ahmed fix 1,
+/// 2026-12-27: Close under the time / More under the battery covered
+/// both on iPhone XS Max). The player sheet is shown with
+/// useSafeArea: false, which strips MediaQuery padding.top, so a
+/// plain SafeArea inside sees 0 and the buttons ride into the status
+/// bar. viewPadding is NOT stripped, so take the larger of the two.
+/// The background stays fullscreen to the extreme top; only the
+/// controls column is pushed below this inset.
+@visibleForTesting
+double btPlayerTopInset(MediaQueryData mq) =>
+    math.max(mq.padding.top, mq.viewPadding.top);
 
 class FullScreenPlayer extends ConsumerStatefulWidget {
   const FullScreenPlayer({super.key});
@@ -50,6 +68,28 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
   /// gate (AudioSettings.boostOver100Enabled).
   bool _volumeLineOpen = false;
   bool _volumeGateHint = false;
+  final GlobalKey _volumeButtonKey = GlobalKey();
+  final GlobalKey _volumeLineKey = GlobalKey();
+
+  /// Item 8: tapping anywhere outside the volume symbol/bar hides
+  /// the bar. Listener only observes — the tapped control still
+  /// receives its tap.
+  void _maybeCloseVolumeLine(Offset global) {
+    if (!_volumeLineOpen) return;
+    bool inside(GlobalKey key) {
+      final box = key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return false;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      return rect.contains(global);
+    }
+
+    if (!inside(_volumeButtonKey) && !inside(_volumeLineKey)) {
+      setState(() {
+        _volumeLineOpen = false;
+        _volumeGateHint = false;
+      });
+    }
+  }
 
   // Created once per player lifetime; no provider registration exists for
   // lyrics yet (app_providers.dart is untouched by this change). Wiring a
@@ -115,11 +155,24 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     );
     _artworkAnimations =
         Listenable.merge([_entranceController, _dragController]);
-    _entranceController.forward();
+    // Minimal experience: artwork is simply there, no entrance.
+    if (BtResourceMode.low.value) {
+      _entranceController.value = 1;
+    } else {
+      _entranceController.forward();
+    }
+    BtResourceMode.low.addListener(_onResourceModeChanged);
+  }
+
+  void _onResourceModeChanged() {
+    if (BtResourceMode.low.value && _entranceController.value < 1) {
+      _entranceController.value = 1;
+    }
   }
 
   @override
   void dispose() {
+    BtResourceMode.low.removeListener(_onResourceModeChanged);
     _holdTimer?.cancel();
     _entranceController.dispose();
     _dragController.dispose();
@@ -327,7 +380,12 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                       // the BT gradient survives only as jewelry — the
                       // progress line Sharbon sits on.
                       child: SafeArea(
-                        // Fullscreen player owns the status-bar inset.
+                        // Background fullscreen to the extreme top
+                        // (+44 U-fix). Top inset is applied to the
+                        // controls column only (btPlayerTopInset):
+                        // the sheet strips padding.top, so SafeArea
+                        // alone cannot clear the status bar.
+                        top: false,
                         child: child!,
                       ),
                     ),
@@ -373,7 +431,10 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
               // behind a huge island cover, big Instrument Serif title,
               // scan pill, blue-to-terracotta stream with Sharbon
               // walking it, ivory disc between glass prev/next.
-              return Stack(
+              return Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (e) => _maybeCloseVolumeLine(e.position),
+                child: Stack(
                 fit: StackFit.expand,
                 children: [
                   BttArtworkRoom(
@@ -382,7 +443,11 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                     seed: track.id,
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(22, 10, 22, 12),
+                    // Fix 1: handle + Close (left, under the time) +
+                    // More (right, under the battery) sit fully
+                    // below the status bar / notch.
+                    padding: EdgeInsets.fromLTRB(
+                        22, 10 + btPlayerTopInset(MediaQuery.of(context)), 22, 12),
                     child: Column(
                       children: [
                         _buildDismissDetector(
@@ -401,12 +466,17 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                               const SizedBox(height: 10),
                               Row(
                                 children: [
-                                  BtFlowIconButton(
-                                    icon: Icons.keyboard_arrow_down_rounded,
-                                    tooltip: 'Close player',
+                                  BtOilButton(
+                                    spec: BtOilSpec.topChevron,
                                     size: 48,
-                                    onPressed: () =>
+                                    semanticLabel: 'Close player',
+                                    onTap: () =>
                                         Navigator.of(context).pop(),
+                                    child: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 26,
+                                      color: Color(0xFFFAF9F5),
+                                    ),
                                   ),
                                   Expanded(
                                     child: Column(
@@ -434,9 +504,9 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                                   ),
                                   // Everything the old footer carried that is
                                   // not Lyrics / Equaliser / Queue.
-                                  BtFlowMenuButton<String>(
+                                  PopupMenuButton<String>(
                                     tooltip: 'More',
-                                    size: 48,
+                                    color: BtFlowPalette.of(context).canvas,
                                     onSelected: (value) {
                                       Navigator.of(context).push(
                                         BttPageRoute<void>(
@@ -446,19 +516,46 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                                         ),
                                       );
                                     },
-                                    items: [
-                                      BtFlowMenuItem(
+                                    itemBuilder: (_) => [
+                                      PopupMenuItem<String>(
                                         value: 'boost',
-                                        label:
-                                            'Boost ${audioSettings.boostPercent}% & limiter',
-                                        icon: Icons.graphic_eq_rounded,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                                Icons.graphic_eq_rounded,
+                                                size: 18),
+                                            const SizedBox(width: 10),
+                                            Text(
+                                                'Boost ${audioSettings.boostPercent}% & limiter'),
+                                          ],
+                                        ),
                                       ),
-                                      const BtFlowMenuItem(
+                                      const PopupMenuItem<String>(
                                         value: 'remix',
-                                        label: 'Smart Remix',
-                                        icon: Icons.auto_awesome_rounded,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.auto_awesome_rounded,
+                                                size: 18),
+                                            SizedBox(width: 10),
+                                            Text('Smart Remix'),
+                                          ],
+                                        ),
                                       ),
                                     ],
+                                    child: const IgnorePointer(
+                                      child: BtOilButton(
+                                        spec: BtOilSpec.topMore,
+                                        size: 48,
+                                        semanticLabel: 'More',
+                                        child: Icon(
+                                          Icons.more_horiz_rounded,
+                                          size: 24,
+                                          color: Color(0xFFFAF9F5),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -477,26 +574,17 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                                     child: Center(
                                         child: _buildArtwork(track)),
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 10),
                                   _buildTitle(context, track, playing),
                                   const SizedBox(height: 10),
                                   // Ahmed: Volume very left, Lyrics
                                   // right, same line.
                                   Row(
                                     children: [
-                                      Flexible(
-                                        flex: 3,
-                                        child: _buildVolumePill(
-                                            context, audioSettings),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Flexible(
-                                        flex: 2,
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: _buildLyricsPill(context),
-                                        ),
-                                      ),
+                                      _buildVolumeRing(
+                                          context, audioSettings),
+                                      const Spacer(),
+                                      _buildLyricsPill(context),
                                     ],
                                   ),
                                   if (_volumeLineOpen)
@@ -554,6 +642,7 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                     ),
                   ),
                 ],
+                ),
               );
             },
           );
@@ -577,10 +666,19 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     return LayoutBuilder(
       builder: (context, constraints) {
         final low = BtResourceMode.low.value;
+        // Item 8: cover a little bigger — options button gave back
+        // vertical space (Expanded slot grows) and the cover may use
+        // 14px of the side padding each side (8px screen margin
+        // remains), so the gain reaches the cover even when it is
+        // width-bound. Shape/style unchanged, only size.
         final size = math
-            .min(constraints.maxWidth, constraints.maxHeight)
+            .min(constraints.maxWidth + 28, constraints.maxHeight)
             .clamp(120.0, low ? 420.0 : 560.0);
-        return _buildArtworkSized(track, size);
+        return OverflowBox(
+          maxWidth: size,
+          maxHeight: size,
+          child: _buildArtworkSized(track, size),
+        );
       },
     );
   }
@@ -672,15 +770,27 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
               ),
             ),
             const SizedBox(width: 12),
-            BtFlowIconButton(
-              icon: track.isFavorite
-                  ? Icons.favorite_rounded
-                  : Icons.favorite_border_rounded,
-              tooltip: track.isFavorite ? 'Remove favourite' : 'Favourite',
+            BtOilButton(
+              spec: BtOilSpec.likeRed,
               size: 48,
-              // Favourite is a selected state: crimson ring + glyph.
-              active: track.isFavorite,
-              onPressed: () async {
+              semanticLabel:
+                  track.isFavorite ? 'Remove favourite' : 'Favourite',
+              // Item 8: always oily red. Not liked: ivory outline
+              // heart, no red inside. Liked: heart itself red
+              // (bright red on ivory edge, unmistakable on red oil).
+              child: track.isFavorite
+                  ? const Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(Icons.favorite_rounded,
+                            size: 27, color: Color(0xFFFAF9F5)),
+                        Icon(Icons.favorite_rounded,
+                            size: 21, color: Color(0xFFE5484D)),
+                      ],
+                    )
+                  : const Icon(Icons.favorite_border_rounded,
+                      size: 24, color: Color(0xFFFAF9F5)),
+              onTap: () async {
                 await ref
                     .read(libraryRepositoryProvider)
                     .toggleFavorite(track.id, !track.isFavorite);
@@ -705,23 +815,50 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     );
   }
 
-  /// Volume pill, far left on the same line as Lyrics (right): the
-  /// beige select of the blue + beige pair, chevron rotating while
-  /// the volume line is open.
-  Widget _buildVolumePill(BuildContext context, AudioSettings settings) {
+  /// Item 8 (Ahmed 2026-12-27): no "Volume 100%" pill, no text.
+  /// Just a bigger speaker symbol surrounded by a ring that IS the
+  /// percentage — 100% full circle, 50% half circle, 0% empty track.
+  /// Boost over 100% (to 300%) draws a second inner lap in bright
+  /// red: full outer ring + inner arc for the boost part, so boost
+  /// is never faked as plain 100%. Tap shows/hides the volume bar;
+  /// tapping outside also hides it (_maybeCloseVolumeLine).
+  Widget _buildVolumeRing(BuildContext context, AudioSettings settings) {
     final percent = _unifiedVolumePercent(settings);
-    return BtFlowSelectButton(
-      key: const ValueKey('player-volume-button'),
-      label: 'Volume $percent%',
-      icon: percent == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+    return Semantics(
+      button: true,
       expanded: _volumeLineOpen,
-      compact: true,
-      expand: true,
-      semanticLabel: 'Volume, $percent percent',
-      onPressed: () => setState(() {
-        _volumeLineOpen = !_volumeLineOpen;
-        _volumeGateHint = false;
-      }),
+      label: 'Volume, $percent percent',
+      child: GestureDetector(
+        key: _volumeButtonKey,
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() {
+          _volumeLineOpen = !_volumeLineOpen;
+          _volumeGateHint = false;
+        }),
+        child: SizedBox(
+          key: const ValueKey('player-volume-button'),
+          width: 58,
+          height: 58,
+          child: CustomPaint(
+            painter: _VolumeRingPainter(
+              percent: percent,
+              trackColor:
+                  BttColors.textPrimary.withValues(alpha: 0.18),
+            ),
+            child: Center(
+              child: Icon(
+                percent == 0
+                    ? Icons.volume_off_rounded
+                    : percent <= 50
+                        ? Icons.volume_down_rounded
+                        : Icons.volume_up_rounded,
+                size: 27,
+                color: BttColors.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -740,9 +877,10 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     final percent = _unifiedVolumePercent(settings);
     final unlocked = settings.boostOver100Enabled;
     return Padding(
-      key: const ValueKey('player-volume-line'),
+      key: _volumeLineKey,
       padding: const EdgeInsets.only(top: 6),
       child: Column(
+        key: const ValueKey('player-volume-line'),
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
@@ -838,17 +976,35 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     );
   }
 
-  /// Ahmed: the pill right-aligned above the stream is the Lyrics
-  /// button — the two-layer blue half of the pair, opposite the beige
-  /// Volume select. Scan data lives inside Player options instead.
+  /// Item 8: Lyrics is deep green oil — visibly different from
+  /// Like (red), chevron (deep blue) and three-dots (violet).
   Widget _buildLyricsPill(BuildContext context) {
-    return BtFlowCommandButton(
+    const ivory = Color(0xFFFAF9F5);
+    return BtOilButton(
       key: const ValueKey('player-lyrics-button'),
-      label: 'Lyrics',
-      icon: Icons.music_note_rounded,
-      primary: true,
-      compact: true,
-      onPressed: () => setState(() => _tab = _PlayerTab.lyrics),
+      spec: BtOilSpec.lyricsGreen,
+      shape: BtOilShape.pill,
+      width: 132,
+      height: 46,
+      pressScale: 0.97,
+      semanticLabel: 'Lyrics',
+      onTap: () => setState(() => _tab = _PlayerTab.lyrics),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.music_note_rounded, size: 19, color: ivory),
+          SizedBox(width: 7),
+          Text(
+            'Lyrics',
+            style: TextStyle(
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: ivory,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -882,13 +1038,10 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
       ('Plays', '${track.playCount}'),
       if (track.sourceProvider.isNotEmpty) ('Source', track.sourceProvider),
     ];
-    showModalBottomSheet<void>(
+    showBtOilSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
       builder: (sheetContext) => Container(
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-        decoration: btGlassDecoration(radius: 28),
+        padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -956,109 +1109,43 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
   /// functions unchanged; the volume bar opens inside the panel.
   Widget _buildOptionsButton(BuildContext context, BttAudioHandler handler,
       PlaybackState? state, Track track) {
-    // Item 10: the large Player options pill, same shape/place —
-    // oily, mostly red, other colours floating, only text/symbols
-    // white, no white in the oil.
+    // Item 8: half width + reduced height (62 -> 48); the freed
+    // vertical space goes to the cover via the Expanded artwork
+    // slot. Still oily mostly-red, label readable.
     const ivory = Color(0xFFFAF9F5);
-    return BtOilButton(
-      key: const ValueKey('player-options-button'),
-      spec: BtOilSpec.options,
-      shape: BtOilShape.pill,
-      width: double.infinity,
-      height: 62,
-      semanticLabel: 'Player options',
-      onTap: () => _showOptionsPanel(context, handler, state, track),
-      child: const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 20),
-        child: Row(
-          children: [
-            Icon(Icons.tune_rounded, size: 24, color: ivory),
-            SizedBox(width: 12),
-            Expanded(
-              child: Text(
-              'Player options',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
-                color: ivory,
-              ),
-              ),
-            ),
-            Icon(Icons.keyboard_arrow_up_rounded, size: 26, color: ivory),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showOptionsPanel(BuildContext context, BttAudioHandler handler,
-      PlaybackState? state, Track track) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, refreshSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-              16, 0, 16, 16 + MediaQuery.paddingOf(sheetContext).bottom),
-          child: Container(
-            key: const ValueKey('player-options-panel'),
-            decoration: BoxDecoration(
-              // Oil menu ground: crimson into deep sea, static (the
-              // option buttons carry the moving oil; item 11 perf).
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [BtFlowColors.crimsonDeep, BtFlowColors.deepSea],
-              ),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                  color: const Color(0xFFFAF9F5).withValues(alpha: 0.10)),
-            ),
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-            // Scrollable: taller oily rows + volume bar must never
-            // overflow a small screen.
-            child: SingleChildScrollView(
-              child: Column(
+    return LayoutBuilder(
+      builder: (context, constraints) => Center(
+        child: BtOilButton(
+          key: const ValueKey('player-options-button'),
+          spec: BtOilSpec.options,
+          shape: BtOilShape.pill,
+          width: constraints.maxWidth * 0.5,
+          height: 48,
+          pressScale: 0.98,
+          semanticLabel: 'Player options',
+          onTap: () => _showOptionsPanel(context, handler, state, track),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 44,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: BttColors.textPrimary.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(3),
+                  Icon(Icons.tune_rounded, size: 20, color: ivory),
+                  SizedBox(width: 8),
+                  Text(
+                    'Player options',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: ivory,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Player options',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: BttColors.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildOptionsList(
-                    context,
-                    handler,
-                    state,
-                    track,
-                    closeSheet: () => Navigator.of(sheetContext).pop(),
-                    refreshSheet: () => refreshSheet(() {}),
-                  ),
-                  if (_volumeBarOpen) ...[
-                    const SizedBox(height: 10),
-                    _buildVolumeBar(
-                        context, handler, ref.read(audioSettingsProvider)),
-                  ],
+                  SizedBox(width: 6),
+                  Icon(Icons.keyboard_arrow_up_rounded,
+                      size: 22, color: ivory),
                 ],
               ),
             ),
@@ -1068,8 +1155,79 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     );
   }
 
-  /// Queue / Lyrics / Equaliser / Volume / Scan data — ONLY inside the
-  /// options panel. The queue row still shows the real next track.
+  /// U15 redesign (Ahmed 2026-12-27, "awful"): the menu pours out
+  /// as an oil-and-water sheet (blue sea, red wave — showBtOilSheet,
+  /// blueprint bottom-sheet law) and every option is its OWN
+  /// separate oily button floating on it, staggered in like poured
+  /// bubbles. No boxed gradient panel, no glass, minimum white:
+  /// only text/symbols are ivory, never the oil. The list scrolls
+  /// inside a capped height, so BT Connect + Jam (item 6) fit
+  /// without cramping on small screens.
+  void _showOptionsPanel(BuildContext context, BttAudioHandler handler,
+      PlaybackState? state, Track track) {
+    showBtOilSheet<void>(
+      context: context,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, refreshSheet) => ConstrainedBox(
+          key: const ValueKey('player-options-panel'),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.84,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    // Handle is oil-coloured, not white (minimum
+                    // white: text/symbols only).
+                    color: BtFlowColors.crimsonBright.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Player options',
+                    style: TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      color: Color(0xFFFAF9F5),
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _buildOptionsList(
+                  context,
+                  handler,
+                  state,
+                  track,
+                  closeSheet: () => Navigator.of(sheetContext).pop(),
+                  refreshSheet: () => refreshSheet(() {}),
+                ),
+                if (_volumeBarOpen) ...[
+                  const SizedBox(height: 2),
+                  _buildVolumeBar(
+                      context, handler, ref.read(audioSettingsProvider)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Queue / Lyrics / Equaliser / Volume / Scan data / BT Connect /
+  /// Jam — ONLY inside the options panel. The queue row still shows
+  /// the real next track. Each option carries its own oil dominants
+  /// (explicit spec per row, never cycled, so adding rows cannot
+  /// recolour the others).
   Widget _buildOptionsList(BuildContext context, BttAudioHandler handler,
       PlaybackState? state, Track track,
       {VoidCallback? closeSheet, VoidCallback? refreshSheet}) {
@@ -1094,70 +1252,71 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                 ? 'Next: ${next.title}'
                 : '${queue.length} tracks${handler.isShuffleEnabled ? ' · shuffle' : ''}';
 
-        // Item 10: every option a separate oily button with its own
-        // dominants, no white in the oil — only text/symbols white.
         const ivory = Color(0xFFFAF9F5);
-        const specs = [
-          BtOilSpec.menuBlue,
-          BtOilSpec.menuRed,
-          BtOilSpec.menuBright,
-          BtOilSpec.menuDeep,
-          BtOilSpec.menuSoftRed,
-        ];
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
         var rowIndex = 0;
-        Widget row(IconData icon, String label, String? sub, VoidCallback onTap,
+        Widget row(BtOilSpec spec, IconData icon, String label, String sub,
+            VoidCallback onTap,
             {VoidCallback? onLongPress}) {
-          final spec = specs[rowIndex++ % specs.length];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 9),
-            child: BtOilButton(
-              spec: spec,
-              shape: BtOilShape.pill,
-              width: double.infinity,
-              height: sub == null ? 54 : 62,
-              semanticLabel: label,
-              onTap: onTap,
-              // Long-press (song data) rides the hold callback; a
-              // long press never also fires the tap.
-              onHoldStart: onLongPress,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Icon(icon, color: ivory, size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'PlusJakartaSans',
-                              color: ivory,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+          final i = rowIndex++;
+          return _OilOptionEntrance(
+            index: i,
+            reduceMotion: reduceMotion,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 11),
+              child: BtOilButton(
+                spec: spec,
+                shape: BtOilShape.pill,
+                width: double.infinity,
+                // One rhythm for every option (was 54/62 mixed).
+                height: 64,
+                // A wide pill shrinking to 0.92 read as a collapse;
+                // options press gently (transport keeps 0.92).
+                pressScale: 0.975,
+                semanticLabel: label,
+                onTap: onTap,
+                // Long-press (song data) rides the hold callback; a
+                // long press never also fires the tap.
+                onHoldStart: onLongPress,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    children: [
+                      Icon(icon, color: ivory, size: 23),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                color: ivory,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                          if (sub != null)
+                            const SizedBox(height: 2),
                             Text(
                               sub,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: ivory.withValues(alpha: 0.78),
-                                fontSize: 11.5,
+                                color: ivory.withValues(alpha: 0.8),
+                                fontSize: 12,
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    Icon(Icons.chevron_right_rounded,
-                        color: ivory.withValues(alpha: 0.85), size: 20),
-                  ],
+                      Icon(Icons.chevron_right_rounded,
+                          color: ivory.withValues(alpha: 0.85), size: 21),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1167,27 +1326,30 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            row(Icons.queue_music_rounded, 'Queue',
-                queue.isEmpty ? null : queueLine, () {
+            row(BtOilSpec.menuBlue, Icons.queue_music_rounded, 'Queue',
+                queue.isEmpty ? 'Nothing queued yet' : queueLine, () {
               closeSheet?.call();
               showUpNextSheet(context);
             }),
-            row(Icons.music_note_rounded, 'Lyrics', null, () {
+            row(BtOilSpec.menuRed, Icons.music_note_rounded, 'Lyrics',
+                'Words, in time with the song', () {
               closeSheet?.call();
               setState(() => _tab = _PlayerTab.lyrics);
             }),
-            row(Icons.tune_rounded, 'Equaliser', 'EQ, boost and limiter', () {
+            row(BtOilSpec.menuBright, Icons.tune_rounded, 'Equaliser',
+                'EQ, boost and limiter', () {
               closeSheet?.call();
               Navigator.of(context).push(
                 BttPageRoute<void>(builder: (_) => const AudioSettingsScreen()),
               );
             }),
             row(
+              BtOilSpec.menuDeep,
               Icons.volume_up_rounded,
               'Volume',
               _volumeBarOpen
-                  ? 'Plain 100% or boost to 300% (enable over 100% in Settings)'
-                  : 'Tap to open',
+                  ? 'Plain 100%, boost to 300%'
+                  : 'Tap to open the volume bar',
               () {
                 setState(() => _volumeBarOpen = !_volumeBarOpen);
                 refreshSheet?.call();
@@ -1195,13 +1357,38 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
             ),
             // Ahmed: Scan data is an option inside Player options,
             // not a pill on the player. Long-press keeps song data.
-            row(Icons.gps_fixed_rounded, 'Scan data of song',
-                'Cover, tags and song data', () {
+            row(BtOilSpec.menuSoftRed, Icons.gps_fixed_rounded,
+                'Scan data of song', 'Cover, tags and song data', () {
               closeSheet?.call();
               showScanDataSheet(context, ref, track);
             }, onLongPress: () {
               closeSheet?.call();
               _showSongData(context, track);
+            }),
+            // Item 6 (4.3): BT Connect plays this song on a connected
+            // phone; Jam is synchronised party mode. Handlers live in
+            // jam_options_sheet.dart.
+            row(BtOilSpec.menuConnect, Icons.bluetooth_connected_rounded,
+                'BT Connect', 'Play this song on a connected phone', () {
+              closeSheet?.call();
+              unawaited(showBtConnectSendSheet(
+                  context, ref.read(connectServiceProvider)));
+            }),
+            row(BtOilSpec.menuJam, Icons.groups_rounded, 'Jam',
+                'Same song, same moment, on picked phones', () {
+              closeSheet?.call();
+              unawaited(
+                  showJamSheet(context, ref.read(connectServiceProvider)));
+            }),
+            // Item 10 (4.3): send this song to Ahmed's cloud provider;
+            // parts come back into the library. Source picker also
+            // offers library/local/link when opened from Connect.
+            row(BtOilSpec.menuDeep, Icons.cloud_upload_rounded,
+                'Send to cloud provider',
+                'Stems and parts from your own cloud', () {
+              closeSheet?.call();
+              unawaited(showSendToCloudSheet(context, ref,
+                  preselectedTrack: track));
             }),
           ],
         );
@@ -1220,7 +1407,23 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     final boost = settings.volumeMultiplier.clamp(1.0, 3.0);
     final percent = (boost * 100).round();
     return Container(
-      decoration: btGlassDecoration(radius: 20),
+      // Oil ground, not glass (U15): crimson into deep sea, flow
+      // shape with the tight bottom-left corner, no white fill.
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [BtFlowColors.crimsonDeep, BtFlowColors.deepSea],
+        ),
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(24),
+          topRight: Radius.circular(24),
+          bottomRight: Radius.circular(24),
+          bottomLeft: Radius.circular(13),
+        ),
+        border: Border.all(
+            color: const Color(0xFFFAF9F5).withValues(alpha: 0.10)),
+      ),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1228,8 +1431,8 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
         children: [
           Row(
             children: [
-              Icon(Icons.volume_up_rounded,
-                  color: BtFlowColors.beige, size: 17),
+              const Icon(Icons.volume_up_rounded,
+                  color: Color(0xFFFAF9F5), size: 17),
               const SizedBox(width: 8),
               Text('Volume',
                   style: theme.bodyMedium?.copyWith(
@@ -1561,6 +1764,39 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
   }
 }
 
+/// One-shot pour-in for an options row: rises and fades with a
+/// small per-row delay, like bubbles surfacing in order. Reduced
+/// motion renders the row settled immediately.
+class _OilOptionEntrance extends StatelessWidget {
+  const _OilOptionEntrance({
+    required this.index,
+    required this.reduceMotion,
+    required this.child,
+  });
+  final int index;
+  final bool reduceMotion;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (reduceMotion) return child;
+    final start = (index * 0.08).clamp(0.0, 0.55);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 520),
+      curve: Interval(start, 1, curve: Curves.easeOutCubic),
+      builder: (context, t, child) => Opacity(
+        opacity: t.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(0, 18 * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
 /// The stream's thumb: a small ivory droplet at Sharbon's feet, so
 /// the seek point stays visible under the walking cat.
 class _StreamDropletThumb extends SliderComponentShape {
@@ -1602,4 +1838,64 @@ class _StreamDropletThumb extends SliderComponentShape {
             BtFlowColors.blueCurrentBright, progress.clamp(0.0, 1.0))!,
     );
   }
+}
+
+
+/// Paints the volume ring: outer arc = plain volume 0–100% in the
+/// oily quarters ramp (white -> soft blue 25% -> dark blue 50% ->
+/// red 75%+), drawn over a faint full track with a dark edge so the
+/// white start stays readable in light mode. Boost 100–300% adds a
+/// second inner lap in bright red (arc = boost part / 200%).
+class _VolumeRingPainter extends CustomPainter {
+  _VolumeRingPainter({required this.percent, required this.trackColor});
+  final int percent;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final centre = Offset(size.width / 2, size.height / 2);
+    final outerR = size.shortestSide / 2 - 3;
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..color = trackColor;
+    canvas.drawCircle(centre, outerR, track);
+
+    final plain = (percent.clamp(0, 100)) / 100.0;
+    if (plain > 0) {
+      final edge = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFF022644).withValues(alpha: 0.35);
+      canvas.drawArc(Rect.fromCircle(center: centre, radius: outerR),
+          -math.pi / 2, plain * 2 * math.pi, false, edge);
+      final arc = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..strokeCap = StrokeCap.round
+        ..color = btQuarterRamp(plain);
+      canvas.drawArc(Rect.fromCircle(center: centre, radius: outerR),
+          -math.pi / 2, plain * 2 * math.pi, false, arc);
+    }
+
+    if (percent > 100) {
+      final boost = ((percent - 100).clamp(0, 200)) / 200.0;
+      final inner = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFFE5484D);
+      canvas.drawArc(
+          Rect.fromCircle(center: centre, radius: outerR - 6),
+          -math.pi / 2,
+          boost * 2 * math.pi,
+          false,
+          inner);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_VolumeRingPainter old) =>
+      old.percent != percent || old.trackColor != trackColor;
 }

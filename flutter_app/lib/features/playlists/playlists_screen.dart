@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -88,6 +89,8 @@ class _PlaylistsBodyState extends ConsumerState<PlaylistsBody> {
         ],
       ),
     );
+    nameCtrl.dispose();
+    descCtrl.dispose();
   }
 
   /// Imports a playlist export file (`.json` or `.m3u`/`.m3u8`) picked
@@ -104,11 +107,19 @@ class _PlaylistsBodyState extends ConsumerState<PlaylistsBody> {
         type: FileType.custom,
         allowedExtensions: const ['json', 'm3u', 'm3u8'],
         allowMultiple: false,
-        withData: true,
+        withData: false, // size-check before reading into RAM (item 12)
       );
       if (result == null || result.files.isEmpty) return;
       final picked = result.files.single;
-      final bytes = picked.bytes;
+      if (picked.size > 16 * 1024 * 1024) {
+        throw const PlaylistFormatException(
+          'That file is too large to be a playlist (over 16 MB).',
+        );
+      }
+      final bytes = picked.bytes ??
+          (picked.path == null
+              ? null
+              : await File(picked.path!).readAsBytes());
       if (bytes == null) {
         throw const PlaylistFormatException(
           'Could not read the selected playlist file.',

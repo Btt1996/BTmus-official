@@ -61,6 +61,9 @@ class CoverWashState extends State<CoverWash> {
       trackId: track.id,
       artworkPath: track.artworkPath,
       artworkUrl: track.artworkUrl,
+      maxBytes: BtResourceMode.low.value
+          ? coverColourMaxBytesMinimal
+          : coverColourMaxBytes,
     );
     // A newer track may have superseded this extraction meanwhile;
     // only the latest key may paint.

@@ -15,6 +15,7 @@
 // Playlists segments live compactly in glass below the headline (v2
 // shows none, so they stay quiet); local-file import and Settings keep
 import 'package:btmu/app/widgets/scroll_linked_item.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 // their buttons beside search; tapping a row plays it in the filtered
 // order, long-press opens the track menu (favourite, edit metadata, add
 // to playlist, delete offline file); a favourite wears a small
@@ -29,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:btmu/app/btt_page_route.dart';
 import 'package:btmu/features/scan_data/scan_data_sheet.dart';
+import 'package:btmu/features/cloud_provider/cloud_provider_ui.dart';
 import 'package:btmu/app/platform_copy.dart';
 import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/theme/btt_theme.dart';
@@ -284,6 +286,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               },
             ),
             ListTile(
+              leading: Icon(Icons.cloud_upload_rounded,
+                  color: BttColors.textPrimary.withValues(alpha: 0.85)),
+              title: const Text('Send to cloud provider'),
+              subtitle:
+                  const Text('Stems and parts from your own cloud'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                showSendToCloudSheet(context, ref,
+                    preselectedTrack: track);
+              },
+            ),
+            ListTile(
               leading:
                   Icon(Icons.delete_outline_rounded, color: BttColors.danger),
               title: Text('Delete Offline File',
@@ -306,6 +320,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ('Favorites', 'Favourites'),
     ('Artists', 'Artists'),
     ('Albums', 'Albums'),
+    ('Recent', 'Recently added'),
     ('Playlists', 'Playlists'),
   ];
 
@@ -332,7 +347,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
+                padding: EdgeInsets.fromLTRB(
+                    24, MediaQuery.paddingOf(context).top + 74, 24, 6),
                 child: header,
               ),
               const Expanded(child: PlaylistsBody(bottomPadding: 196)),
@@ -357,10 +373,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   // Pre-build ~5 rows beyond the viewport so fast scrolls
                   // never wait on row construction (itemExtent is fixed).
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(520),
+                  scrollCacheExtent: ScrollCacheExtent.pixels(
+                      BtResourceMode.low.value ? 0 : 520),
                   slivers: [
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+                      padding: EdgeInsets.fromLTRB(24,
+                          MediaQuery.paddingOf(context).top + 74, 24, 0),
                       sliver: SliverToBoxAdapter(child: header),
                     ),
                     ...tracksAsync.when(
@@ -598,7 +616,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 _chip(context, _segments[i].$2,
                     index: i, selected: segment == _segments[i].$1, onTap: () {
                   final value = _segments[i].$1;
-                  if (value != 'Tracks' && value != 'Favorites') {
+                  if (value != 'Tracks' &&
+                      value != 'Favorites' &&
+                      value != 'Recent') {
                     _selecting = false;
                     _selectedIds.clear();
                   }
@@ -608,7 +628,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
               // Multi-select entry (Ahmed, 2026-12-25): select many
               // songs, add them to a playlist together.
-              if (segment == 'Tracks' || segment == 'Favorites')
+              if (segment == 'Tracks' ||
+                  segment == 'Favorites' ||
+                  segment == 'Recent')
                 BtFlowPillButton(
                   label: _selecting ? 'Done' : 'Select',
                   icon: _selecting
@@ -670,6 +692,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           t.artist.toLowerCase().contains(q) ||
           t.album.toLowerCase().contains(q);
     }).toList();
+    // Recently added (item 15): newest first by addedAtMs.
+    if (segment == 'Recent') {
+      filtered.sort((a, b) => b.addedAtMs.compareTo(a.addedAtMs));
+    }
 
     if (filtered.isEmpty) {
       return [
@@ -1055,7 +1081,7 @@ class _BtIdentityChip extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
-  // All / Favourites / Artists / Albums / Playlists.
+  // All / Favourites / Artists / Albums / Recently added / Playlists.
   static const _identities = <(Color, BorderRadius)>[
     // All: dive blue, full pill.
     (Color(0xFF043860), BorderRadius.all(Radius.circular(999))),
@@ -1078,6 +1104,16 @@ class _BtIdentityChip extends StatelessWidget {
         topLeft: Radius.circular(8),
         topRight: Radius.circular(999),
         bottomRight: Radius.circular(999),
+        bottomLeft: Radius.circular(999),
+      )
+    ),
+    // Recently added: soft blue, leaf corner bottom-right.
+    (
+      Color(0xFF0E5478),
+      BorderRadius.only(
+        topLeft: Radius.circular(999),
+        topRight: Radius.circular(999),
+        bottomRight: Radius.circular(8),
         bottomLeft: Radius.circular(999),
       )
     ),

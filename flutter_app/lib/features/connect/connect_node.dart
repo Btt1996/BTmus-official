@@ -118,6 +118,13 @@ class ConnectNode {
     'lib.error',
     'xfer.meta',
     'xfer.error',
+    // 4.3 Jam + BT Connect send (item 6). A 4.2 peer never sends these;
+    // it also never receives the requests (capability-gated host-side).
+    'jam.clock.result',
+    'jam.join.result',
+    'jam.has.result',
+    'jam.position.result',
+    'send.play.result',
   };
 
   /// Fires whenever peers, presence, state or acks change.
@@ -396,6 +403,12 @@ class ConnectNode {
             shuffle: command.shuffle,
             repeat: command.repeat,
             boost: command.boost,
+            // 4.3 fix: these were dropped when the node minted the cmdId,
+            // so a remote-volume / jamStart command sent without an id
+            // arrived empty. Preserve every field.
+            volume: command.volume,
+            trackId: command.trackId,
+            title: command.title,
           );
     return peer.connection.send('command', withId.toJson());
   }

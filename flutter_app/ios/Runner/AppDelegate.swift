@@ -64,10 +64,11 @@ import UIKit
         case "exportBackupFile":
           self.exportBackupFile(arguments: call.arguments, result: result)
         case "sharedInboxPaths":
-          // 4.2: files dropped into the App Group container by the Share
+          // Files dropped into the App Group container by the Share
           // Extension (group.com.ahmed.btmu / share_inbox). Returned as
-          // absolute paths so Dart can import them through the normal
-          // library import path; already-imported entries are deleted.
+          // absolute paths so Dart can import them (audio to Library,
+          // video to Videos); Dart deletes each entry only after a
+          // successful import or a proven duplicate.
           result(self.sharedInboxPaths())
         case "clearSharedInbox":
           result(self.clearSharedInbox())
@@ -163,7 +164,7 @@ import UIKit
     return true
   }
 
-  // MARK: - Share Extension inbox (4.2)
+  // MARK: - Share Extension inbox (item 11)
 
   /// Files the Share Extension wrote into the App Group container, sorted
   /// oldest-first so they import in the order they were shared.
@@ -175,7 +176,13 @@ import UIKit
     guard let urls = try? FileManager.default.contentsOfDirectory(
       at: inbox, includingPropertiesForKeys: [.contentModificationDateKey])
     else { return [] }
-    let sorted = urls.sorted { a, b in
+    // Whole files only: never a directory, never an extension
+    // `.partial-…` copy still being written (item 11 atomic copy).
+    let files = urls.filter { url in
+      !url.lastPathComponent.hasPrefix(".")
+        && (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+    let sorted = files.sorted { a, b in
       let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
       let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
       return da < db

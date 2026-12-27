@@ -150,6 +150,9 @@ class MiniPlayer extends ConsumerWidget {
                                     .textTheme
                                     .titleMedium
                                     ?.copyWith(
+                                        // Card is dark in both modes:
+                                        // ink stays ivory (fix 3).
+                                        color: const Color(0xFFFAF9F5),
                                         fontSize: 16,
                                         fontWeight: FontWeight.w700),
                               ),
@@ -160,7 +163,9 @@ class MiniPlayer extends ConsumerWidget {
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodyMedium
-                                    ?.copyWith(fontSize: 12.5),
+                                    ?.copyWith(
+                                        color: const Color(0xFFC9D4D8),
+                                        fontSize: 12.5),
                               ),
                             ],
                           ),

@@ -23,6 +23,7 @@ import 'dart:math' as math;
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/user_name.dart';
 import 'package:btmu/app/btt_page_route.dart';
 import 'package:btmu/app/platform_copy.dart';
@@ -138,9 +139,12 @@ class HomeScreen extends ConsumerWidget {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
-                // 24 sides (v2 hero 26 / cards 22), 14 top under the
-                // shell lockup, 196 bottom clear of mini-player + bar.
-                padding: const EdgeInsets.fromLTRB(24, 14, 24, 196),
+                // 24 sides (v2 hero 26 / cards 22), top starts below
+                // the floating lockup, 196 bottom clear of bar.
+                // Item 7: content starts below the floating logo,
+                // then scrolls beneath it (no top board).
+                padding: EdgeInsets.fromLTRB(
+                    24, MediaQuery.paddingOf(context).top + 74, 24, 196),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     const _Eyebrow('Your music, alive'),
@@ -511,11 +515,13 @@ class _EqBarsState extends State<_EqBars> with SingleTickerProviderStateMixin {
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     );
+    BtResourceMode.low.addListener(_sync);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
     _sync();
   }
 
@@ -525,8 +531,13 @@ class _EqBarsState extends State<_EqBars> with SingleTickerProviderStateMixin {
     if (old.playing != widget.playing) _sync();
   }
 
+  bool _disableAnimations = false;
+
   void _sync() {
-    final animate = widget.playing && !MediaQuery.disableAnimationsOf(context);
+    if (!mounted) return;
+    final animate = widget.playing &&
+        !_disableAnimations &&
+        !BtResourceMode.low.value; // Minimal: eq bars rest
     if (animate && !_controller.isAnimating) {
       _controller.repeat();
     } else if (!animate && _controller.isAnimating) {
@@ -536,6 +547,7 @@ class _EqBarsState extends State<_EqBars> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    BtResourceMode.low.removeListener(_sync);
     _controller.dispose();
     super.dispose();
   }
@@ -556,7 +568,7 @@ class _EqBarsState extends State<_EqBars> with SingleTickerProviderStateMixin {
                 if (i > 0) const SizedBox(width: 3),
                 Container(
                   width: 3.5,
-                  height: widget.playing
+                  height: widget.playing && !BtResourceMode.low.value
                       ? 7 + (math.sin(t * 2.2 + i * 1.4).abs() * 13)
                       : _rest[i],
                   decoration: BoxDecoration(

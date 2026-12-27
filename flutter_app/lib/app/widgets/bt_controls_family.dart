@@ -141,6 +141,48 @@ class BtOilSpec {
     (_deep, 0.50),
     (_bright, 0.55),
   ]);
+  // Item 6 (2026-12-27): BT Connect soft blue + red, Jam red +
+  // bright blue — own dominants, still no white in the oil.
+  static const menuConnect = BtOilSpec(_soft, [
+    (_softLight, 0.82),
+    (_crimson, 0.72),
+    (_deep, 0.48),
+  ]);
+  static const menuJam = BtOilSpec(_crimson, [
+    (_red, 0.88),
+    (_bright, 0.74),
+    (_darkBlue, 0.52),
+  ]);
+
+  // Item 8 (Ahmed 2026-12-27): player chrome colours must all differ
+  // at a glance — no four same-blue buttons.
+  /// Like: always oily red, liked or not.
+  static const likeRed = BtOilSpec(_crimson, [
+    (_red, 0.95),
+    (Color(0xFFB02A37), 0.72),
+    (_deep, 0.42),
+  ]);
+
+  /// Lyrics: deep green oil (Glide green family).
+  static const lyricsGreen = BtOilSpec(Color(0xFF115C33), [
+    (Color(0xFF1E8A4C), 0.88),
+    (Color(0xFF0B3D2E), 0.70),
+    (_bright, 0.38),
+  ]);
+
+  /// Player top-left chevron: deep blue oil.
+  static const topChevron = BtOilSpec(_deep, [
+    (_darkBlue, 0.90),
+    (_bright, 0.66),
+    (_crimson, 0.34),
+  ]);
+
+  /// Player top-right three-dots: violet oil.
+  static const topMore = BtOilSpec(Color(0xFF3B2160), [
+    (Color(0xFF7A4FD0), 0.90),
+    (Color(0xFF241243), 0.70),
+    (_red, 0.36),
+  ]);
 }
 
 enum BtOilShape {
@@ -178,6 +220,7 @@ class BtOilButton extends StatefulWidget {
     this.speedFactor = 1.0,
     this.freezeInLow = true,
     this.animated = true,
+    this.pressScale = 0.92,
     this.semanticLabel,
   });
 
@@ -211,6 +254,10 @@ class BtOilButton extends StatefulWidget {
 
   /// Master animation switch (e.g. mini-player next stays static).
   final bool animated;
+
+  /// Press shrink. 0.92 suits round transport buttons; wide pills
+  /// pass ~0.98 so the press reads as a squeeze, not a collapse.
+  final double pressScale;
   final String? semanticLabel;
 
   @override
@@ -337,7 +384,7 @@ class _BtOilButtonState extends State<BtOilButton>
             widget.onHoldEnd == null ? null : (_) => widget.onHoldEnd!(),
         onLongPressCancel: widget.onHoldEnd,
         child: AnimatedScale(
-          scale: _pressed ? 0.92 : 1.0,
+          scale: _pressed ? widget.pressScale : 1.0,
           duration: _disableAnimations
               ? Duration.zero
               : const Duration(milliseconds: 160),
@@ -690,7 +737,8 @@ class BtRadio extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final sea = red ? _red : _darkBlue;
     return GestureDetector(
       onTap: onTap,
@@ -771,7 +819,8 @@ class BtChecklistTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final sea = red ? _red : _darkBlue;
     final dur = reduce ? Duration.zero : const Duration(milliseconds: 380);
     return GestureDetector(
@@ -1103,7 +1152,8 @@ class BtDirectionalChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final sea = red ? _red : _darkBlue;
     final alignments = [
       const Alignment(0, 2.0),
@@ -1288,7 +1338,8 @@ class _BtSidebarBubbleState extends State<BtSidebarBubble> {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final dur = reduce ? Duration.zero : const Duration(milliseconds: 520);
     return Stack(
       children: [
@@ -1370,7 +1421,8 @@ class _SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     return GestureDetector(
       onTap: onTap,
       child: ClipRRect(
@@ -1477,7 +1529,8 @@ class _BtCollapsingNavState extends State<BtCollapsingNav> {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final dur = reduce ? Duration.zero : const Duration(milliseconds: 480);
     return Align(
       alignment: Alignment.bottomCenter,

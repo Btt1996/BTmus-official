@@ -441,7 +441,13 @@ class _LivingSeaState extends State<LivingSea>
 
   void _onResourceModeChanged() {
     if (!mounted) return;
-    if (_lowResources) _morph.snapToColours(_targetColours());
+    if (_lowResources) {
+      _morph.snapToColours(_targetColours());
+      // Minimal: the shader (parked today) must not stay resident.
+      _shader?.dispose();
+      _shader = null;
+      _program = null;
+    }
     _syncTicker();
     setState(() {});
   }
@@ -462,6 +468,7 @@ class _LivingSeaState extends State<LivingSea>
   }
 
   Future<void> _loadShader() async {
+    if (_lowResources) return; // Minimal never loads the shader
     if (_shaderLoading || _program != null || _shaderFailed) return;
     _shaderLoading = true;
     try {
@@ -560,7 +567,9 @@ class _LivingSeaState extends State<LivingSea>
   @override
   Widget build(BuildContext context) {
     final ui.FragmentShader? shader =
-        (_shaderReady && !widget.forceFallback) ? _shader : null;
+        (_shaderReady && !widget.forceFallback && !_lowResources)
+            ? _shader
+            : null;
     final ({Color base, Color deep}) field = _fieldColours();
     final CustomPainter painter = shader != null
         ? _SeaShaderPainter(
@@ -583,6 +592,9 @@ class _LivingSeaState extends State<LivingSea>
     // no sharp detail, so painting it at 50% and scaling up is visually
     // identical but quarters the fragment-shader fill cost — the main
     // GPU load on iPhone XS Max (A12, 3x DPR full-screen shader).
+    // Minimal experience: quarter resolution (static frame, ~0.8 MB
+    // raster instead of ~3.3 MB on XS Max).
+    final rasterScale = _lowResources ? 4.0 : 2.0;
     return RepaintBoundary(
       child: IgnorePointer(
         child: ExcludeSemantics(
@@ -594,11 +606,11 @@ class _LivingSeaState extends State<LivingSea>
                 return SizedBox.expand(child: CustomPaint(painter: painter));
               }
               return Transform.scale(
-                scale: 2,
+                scale: rasterScale,
                 alignment: Alignment.topLeft,
                 child: SizedBox(
-                  width: w / 2,
-                  height: h / 2,
+                  width: w / rasterScale,
+                  height: h / rasterScale,
                   child: CustomPaint(painter: painter),
                 ),
               );

@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:btmu/app/platform_copy.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/theme/btt_theme.dart';
 import 'package:btmu/app/theme/btt_theme_variant.dart';
@@ -102,11 +103,17 @@ class BackupScreen extends ConsumerStatefulWidget {
 /// bytes. See the save-route note on [BackupScreen]: the bytes are
 /// copied across the platform channel and again natively, so peak
 /// memory is a multiple of the archive size.
-const int _bytesSaveCapBytes = 128 * 1024 * 1024;
+// Item 12 memory audit: was 128 MB held whole in RAM (plus
+// encryption copies) — a jetsam risk on XS Max. 64 MB normally,
+// 32 MB in Minimal experience; larger backups get the honest
+// refusal / kept-in-app path that already exists.
+int get _bytesSaveCapBytes =>
+    BtResourceMode.low.value ? 32 * 1024 * 1024 : 64 * 1024 * 1024;
 
 /// Old JSON backups are metadata-only; anything bigger than this
 /// that is not an archive is not a backup we can read as text.
-const int _legacyJsonCapBytes = 64 * 1024 * 1024;
+int get _legacyJsonCapBytes =>
+    BtResourceMode.low.value ? 16 * 1024 * 1024 : 32 * 1024 * 1024;
 
 /// What a picked restore file actually is, judged by its first
 /// bytes — never by name/extension (item 2: .btmu and JSON both
@@ -1020,6 +1027,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final copy = _copy;
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -1035,8 +1043,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           const SizedBox(height: 8),
           Text(
             copy.backupHeadline,
-            style: const TextStyle(
-              color: Color(0xFFFAF9F5),
+            style: TextStyle(
+              color: BttColors.textPrimary,
               fontSize: 38,
               height: 1.0,
               letterSpacing: -0.4,
@@ -1046,8 +1054,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           const SizedBox(height: 10),
           Text(
             copy.exportLibraryFileBody,
-            style: const TextStyle(
-              color: Color(0xA8FAF9F5),
+            style: TextStyle(
+              color: BttColors.textPrimary.withValues(alpha: 0.66),
               fontSize: 14,
               height: 1.45,
             ),
@@ -1132,8 +1140,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                 Expanded(
                   child: Text(
                     _status!,
-                    style: const TextStyle(
-                      color: Color(0xFFFAF9F5),
+                    style: TextStyle(
+                      color: BttColors.textPrimary,
                       fontSize: 13.5,
                       height: 1.4,
                     ),
@@ -1159,8 +1167,8 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                   Expanded(
                     child: Text(
                       _error!,
-                      style: const TextStyle(
-                        color: Color(0xFFFAF9F5),
+                      style: TextStyle(
+                        color: BttColors.textPrimary,
                         fontSize: 13,
                         height: 1.45,
                       ),
@@ -1171,12 +1179,12 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
             ),
           ],
           const SizedBox(height: 18),
-          const Text(
+          Text(
             'Restore never overwrites anything: songs already in your '
             'library are left untouched, and playlists with an existing '
             'name are skipped.',
             style: TextStyle(
-              color: Color(0x8CFAF9F5),
+              color: BttColors.textPrimary.withValues(alpha: 0.55),
               fontSize: 12.5,
               height: 1.45,
             ),
@@ -1195,13 +1203,22 @@ enum _SaveOutcome { saved, cancelled, tooLargeForPicker }
 // white .16 border, radius 28. ──────────────────────────────────
 
 BoxDecoration _glass({double radius = 28}) => BoxDecoration(
-      gradient: const LinearGradient(
+      // Fix 3: glass follows the chosen brightness — ivory glass
+      // on the dark sea, deeper ivory/beige glass on the pale sea
+      // (same values as the settings copy).
+      gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0x1CFAF9F5), Color(0x09FAF9F5)],
+        colors: BttColors.isLight
+            ? const [Color(0xB8FAF9F5), Color(0x8CEDE6D6)]
+            : const [Color(0x1CFAF9F5), Color(0x09FAF9F5)],
       ),
       borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: const Color(0x29FAF9F5)),
+      border: Border.all(
+        color: BttColors.isLight
+            ? const Color(0x2E052138)
+            : const Color(0x29FAF9F5),
+      ),
       boxShadow: const [
         BoxShadow(
           color: Color(0x73000000),
@@ -1217,10 +1234,11 @@ class _Eyebrow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Text(
       text,
-      style: const TextStyle(
-        color: Color(0x9EFAF9F5),
+      style: TextStyle(
+        color: BttColors.textPrimary.withValues(alpha: 0.62),
         fontSize: 10.5,
         letterSpacing: 2.7,
         fontWeight: FontWeight.w600,
@@ -1239,6 +1257,7 @@ class _IslandDisc extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final dominant = terra ? const Color(0xFFC04D36) : const Color(0xFF6D2797);
     final accent = terra ? const Color(0xFF6D2797) : const Color(0xFFC04D36);
     const r = BorderRadius.only(
@@ -1284,6 +1303,7 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
@@ -1329,6 +1349,7 @@ class _ActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Padding(
       padding: EdgeInsets.only(left: indent),
       child: Opacity(
@@ -1351,8 +1372,8 @@ class _ActionCard extends StatelessWidget {
                       children: [
                         Text(
                           title,
-                          style: const TextStyle(
-                            color: Color(0xFFFAF9F5),
+                          style: TextStyle(
+                            color: BttColors.textPrimary,
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
@@ -1360,8 +1381,8 @@ class _ActionCard extends StatelessWidget {
                         const SizedBox(height: 3),
                         Text(
                           subtitle,
-                          style: const TextStyle(
-                            color: Color(0x9EFAF9F5),
+                          style: TextStyle(
+                            color: BttColors.textPrimary.withValues(alpha: 0.62),
                             fontSize: 12.5,
                             height: 1.4,
                           ),
@@ -1373,9 +1394,9 @@ class _ActionCard extends StatelessWidget {
                   if (pill != null)
                     _Pill(pill!)
                   else
-                    const Icon(
+                    Icon(
                       Icons.chevron_right_rounded,
-                      color: Color(0x8CFAF9F5),
+                      color: BttColors.textPrimary.withValues(alpha: 0.55),
                       size: 20,
                     ),
                 ],
@@ -1403,6 +1424,7 @@ class _EstimateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: _glass(),
@@ -1412,7 +1434,7 @@ class _EstimateCard extends StatelessWidget {
           const _Eyebrow('YOUR BACKUP FILE'),
           const SizedBox(height: 12),
           if (loading)
-            const Row(
+            Row(
               children: [
                 SizedBox(
                   width: 18,
@@ -1422,7 +1444,7 @@ class _EstimateCard extends StatelessWidget {
                 SizedBox(width: 12),
                 Text(
                   'Sizing up your library…',
-                  style: TextStyle(color: Color(0xA8FAF9F5), fontSize: 14),
+                  style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.66), fontSize: 14),
                 ),
               ],
             )
@@ -1438,8 +1460,8 @@ class _EstimateCard extends StatelessWidget {
               children: [
                 Text(
                   seaCount(estimate!.trackCount),
-                  style: const TextStyle(
-                    color: Color(0xFFFAF9F5),
+                  style: TextStyle(
+                    color: BttColors.textPrimary,
                     fontSize: 34,
                     height: 1.0,
                     fontWeight: FontWeight.w700,
@@ -1450,8 +1472,8 @@ class _EstimateCard extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 3),
                   child: Text(
                     estimate!.trackCount == 1 ? 'song' : 'songs',
-                    style: const TextStyle(
-                      color: Color(0xA8FAF9F5),
+                    style: TextStyle(
+                      color: BttColors.textPrimary.withValues(alpha: 0.66),
                       fontSize: 15,
                     ),
                   ),
@@ -1468,11 +1490,11 @@ class _EstimateCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'That is the real size of the one .btmu file — every song '
               'inside it, ready to restore on another phone.',
               style: TextStyle(
-                color: Color(0x9EFAF9F5),
+                color: BttColors.textPrimary.withValues(alpha: 0.62),
                 fontSize: 12.5,
                 height: 1.4,
               ),
@@ -1506,20 +1528,20 @@ class _EstimateCard extends StatelessWidget {
           ],
           if (lastBackup != null) ...[
             const SizedBox(height: 14),
-            const Divider(color: Color(0x29FAF9F5), height: 1),
+            Divider(color: BttColors.textPrimary.withValues(alpha: 0.16), height: 1),
             const SizedBox(height: 12),
             Row(
               children: [
-                const Icon(Icons.history_rounded,
-                    size: 16, color: Color(0x8CFAF9F5)),
+                Icon(Icons.history_rounded,
+                    size: 16, color: BttColors.textPrimary.withValues(alpha: 0.55)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Last backup ${_formatDate(lastBackup!.at)} · '
                     '${seaCount(lastBackup!.songCount)} songs · '
                     '${formatBackupBytes(lastBackup!.bytes)}',
-                    style: const TextStyle(
-                      color: Color(0x9EFAF9F5),
+                    style: TextStyle(
+                      color: BttColors.textPrimary.withValues(alpha: 0.62),
                       fontSize: 12.5,
                     ),
                   ),
@@ -1546,6 +1568,7 @@ class _ProgressCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: _glass(),
@@ -1557,8 +1580,8 @@ class _ProgressCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  style: const TextStyle(
-                    color: Color(0xFFFAF9F5),
+                  style: TextStyle(
+                    color: BttColors.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1581,7 +1604,7 @@ class _ProgressCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: fraction,
               minHeight: 8,
-              backgroundColor: const Color(0x29FAF9F5),
+              backgroundColor: BttColors.textPrimary.withValues(alpha: 0.16),
               valueColor: const AlwaysStoppedAnimation(Color(0xFFFF9BB0)),
             ),
           ),
@@ -1592,8 +1615,8 @@ class _ProgressCard extends StatelessWidget {
               child: OutlinedButton(
                 onPressed: onCancel,
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFFAF9F5),
-                  side: const BorderSide(color: Color(0x59FAF9F5)),
+                  foregroundColor: BttColors.textPrimary,
+                  side: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.35)),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(999),
                   ),
@@ -1616,6 +1639,7 @@ class _StatRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
@@ -1624,8 +1648,8 @@ class _StatRow extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
-                color: Color(0xFFFAF9F5),
+              style: TextStyle(
+                color: BttColors.textPrimary,
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
               ),
@@ -1635,7 +1659,7 @@ class _StatRow extends StatelessWidget {
           Text(
             detail,
             style: TextStyle(
-              color: warning ? BttColors.warning : const Color(0x9EFAF9F5),
+              color: warning ? BttColors.warning : BttColors.textPrimary.withValues(alpha: 0.62),
               fontSize: 12.5,
             ),
           ),
@@ -1657,6 +1681,7 @@ class _ConfirmRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Row(
       children: [
         Expanded(
@@ -1678,8 +1703,8 @@ class _ConfirmRow extends StatelessWidget {
           child: OutlinedButton(
             onPressed: onCancel,
             style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFFAF9F5),
-              side: const BorderSide(color: Color(0x59FAF9F5)),
+              foregroundColor: BttColors.textPrimary,
+              side: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.35)),
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(999),
@@ -1708,6 +1733,7 @@ class _ArchivePreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: _glass().copyWith(
@@ -1719,10 +1745,10 @@ class _ArchivePreviewCard extends StatelessWidget {
         children: [
           const _Eyebrow('BACKUP PREVIEW'),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Every song in this file comes back',
             style: TextStyle(
-              color: Color(0xFFFAF9F5),
+              color: BttColors.textPrimary,
               fontSize: 18,
               fontWeight: FontWeight.w700,
             ),
@@ -1735,7 +1761,7 @@ class _ArchivePreviewCard extends StatelessWidget {
               if (preview.appVersion != null) 'Btmus ${preview.appVersion}',
               formatBackupBytes(preview.totalBytes),
             ].join(' · '),
-            style: const TextStyle(color: Color(0x9EFAF9F5), fontSize: 12.5),
+            style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12.5),
           ),
           const SizedBox(height: 8),
           _StatRow(
@@ -1776,6 +1802,7 @@ class _LegacyPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final shownMissing = preview.missingAudioTrackLabels.take(5).toList();
     final extraMissing =
         preview.missingAudioTrackLabels.length - shownMissing.length;
@@ -1790,10 +1817,10 @@ class _LegacyPreviewCard extends StatelessWidget {
         children: [
           const _Eyebrow('OLDER LIBRARY FILE'),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Backup preview',
             style: TextStyle(
-              color: Color(0xFFFAF9F5),
+              color: BttColors.textPrimary,
               fontSize: 18,
               fontWeight: FontWeight.w700,
             ),
@@ -1802,15 +1829,15 @@ class _LegacyPreviewCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               'Exported ${_formatDate(preview.exportedAt!)}',
-              style: const TextStyle(color: Color(0x9EFAF9F5), fontSize: 12.5),
+              style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12.5),
             ),
           ],
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'This older file holds library details only, no audio. '
             'New backups carry every song inside the file.',
             style: TextStyle(
-                color: Color(0x9EFAF9F5), fontSize: 12.5, height: 1.4),
+                color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12.5, height: 1.4),
           ),
           const SizedBox(height: 8),
           _StatRow(
@@ -1831,10 +1858,10 @@ class _LegacyPreviewCard extends StatelessWidget {
             ),
           if (preview.playlists.isNotEmpty) ...[
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Playlists',
               style: TextStyle(
-                color: Color(0xFFFAF9F5),
+                color: BttColors.textPrimary,
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
               ),
@@ -1851,7 +1878,7 @@ class _LegacyPreviewCard extends StatelessWidget {
                           : Icons.add_circle_outline_rounded,
                       size: 16,
                       color: pl.alreadyExists
-                          ? const Color(0x8CFAF9F5)
+                          ? BttColors.textPrimary.withValues(alpha: 0.55)
                           : const Color(0xFFFFD9CC),
                     ),
                     const SizedBox(width: 8),
@@ -1859,8 +1886,8 @@ class _LegacyPreviewCard extends StatelessWidget {
                       child: Text(
                         '${pl.name} (${pl.trackCount} tracks)'
                         '${pl.alreadyExists ? ' — already exists, will be skipped' : ''}',
-                        style: const TextStyle(
-                          color: Color(0xD9FAF9F5),
+                        style: TextStyle(
+                          color: BttColors.textPrimary.withValues(alpha: 0.85),
                           fontSize: 13,
                         ),
                       ),
@@ -1899,8 +1926,8 @@ class _LegacyPreviewCard extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 24, top: 2),
                 child: Text(
                   label,
-                  style: const TextStyle(
-                    color: Color(0xD9FAF9F5),
+                  style: TextStyle(
+                    color: BttColors.textPrimary.withValues(alpha: 0.85),
                     fontSize: 13,
                   ),
                 ),
@@ -1911,8 +1938,8 @@ class _LegacyPreviewCard extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 24, top: 2),
                 child: Text(
                   'and $extraMissing more…',
-                  style: const TextStyle(
-                    color: Color(0x9EFAF9F5),
+                  style: TextStyle(
+                    color: BttColors.textPrimary.withValues(alpha: 0.62),
                     fontSize: 12.5,
                   ),
                 ),
@@ -1937,6 +1964,7 @@ class _ReportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: _glass().copyWith(
@@ -1952,8 +1980,8 @@ class _ReportCard extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 title,
-                style: const TextStyle(
-                  color: Color(0xFFFAF9F5),
+                style: TextStyle(
+                  color: BttColors.textPrimary,
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1963,8 +1991,8 @@ class _ReportCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             body,
-            style: const TextStyle(
-              color: Color(0xD9FAF9F5),
+            style: TextStyle(
+              color: BttColors.textPrimary.withValues(alpha: 0.85),
               fontSize: 13.5,
               height: 1.5,
             ),

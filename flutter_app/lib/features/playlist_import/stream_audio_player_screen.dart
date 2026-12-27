@@ -314,6 +314,10 @@ class _StreamAudioPlayerScreenState
         logo.toString(),
         width: size,
         height: size,
+        // Decode at display size, both dimensions (item 12): a
+        // station logo can be thousands of px on the server.
+        cacheWidth: (size * 3).round(),
+        cacheHeight: (size * 3).round(),
         fit: BoxFit.cover,
         // Island behind while the logo travels, island again if
         // it never arrives.

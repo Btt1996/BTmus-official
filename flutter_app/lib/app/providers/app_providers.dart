@@ -4,6 +4,7 @@
 // import path that works) and shell state.
 import 'package:flutter/material.dart' show Color;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/sea/cover_colour.dart';
 import 'package:btmu/app/theme/btt_theme_variant.dart';
 import 'package:btmu/core/deep_link.dart';
@@ -164,6 +165,9 @@ final coverColourProvider = FutureProvider<Color?>((ref) async {
     trackId: track.id,
     artworkPath: track.artworkPath,
     artworkUrl: track.artworkUrl,
+    maxBytes: BtResourceMode.low.value
+        ? coverColourMaxBytesMinimal
+        : coverColourMaxBytes,
   );
   if (rgb == null) return null;
   return Color.fromARGB(255, rgb.r, rgb.g, rgb.b);

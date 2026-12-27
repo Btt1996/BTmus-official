@@ -73,7 +73,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(22, 4, 22, 140),
+        // 196 bottom: clear of mini-player + folding bar, same as
+        // Home/Library (140 left the last rows under the bar).
+        // Item 7: starts below floating logo, scrolls beneath it.
+        padding: EdgeInsets.fromLTRB(
+            22, MediaQuery.paddingOf(context).top + 70, 22, 196),
         children: [
           // Design v2 (09-settings-patreon): black glass top card, BT
           // logo, terracotta Patreon pill, URL under it.
@@ -184,7 +188,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
           // Item 16: light-on-resources mode.
-          const ScrollLinkedItem(child: _LightOnResourcesCard()),
+          const ScrollLinkedItem(child: MinimalExperienceCard()),
           const SizedBox(height: 22),
           const _FontCard(),
           const SizedBox(height: 16),
@@ -325,14 +329,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-/// Ahmed item 16 (2026-12-25): "Light on resources" — freezes the
-/// oil/sea animation and other motion, pauses the RAM readout and
-/// shrinks cover decoding, saving battery and memory. Only the
-/// play/pause button keeps its animation. Enforcement lives in each
-/// animated surface reading [BtResourceMode.low]; this card is the
-/// one switch.
-class _LightOnResourcesCard extends StatelessWidget {
-  const _LightOnResourcesCard();
+/// Ahmed item 12 (2026-12-27): "Minimal experience" — exactly that
+/// name. Low animation, low consumption: sea/oil/Charbon freeze,
+/// cover decoding and caches shrink, RAM readout pauses, polling
+/// slows, only the open tab stays in memory. Only play/pause keeps
+/// its animation. Enforcement lives in each surface reading
+/// [BtResourceMode.low]; this card is the one switch (BT oily:
+/// red off, blue on, ivory circle — BtFlowToggle).
+class MinimalExperienceCard extends StatelessWidget {
+  const MinimalExperienceCard({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -352,7 +357,7 @@ class _LightOnResourcesCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Light on resources',
+                    BtResourceMode.settingsLabel,
                     style: TextStyle(
                       color: BttColors.textPrimary,
                       fontSize: 16,
@@ -361,9 +366,10 @@ class _LightOnResourcesCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Freezes the oil and sea animation and calms other '
-                    'motion to save battery and memory. Only play/pause '
-                    'keeps moving. Music and everything else work as usual.',
+                    'Low animation, low memory and battery use. The sea, '
+                    'oil and Charbon rest, covers decode smaller, and only '
+                    'the open tab stays in memory (tab scroll resets). '
+                    'Only play/pause keeps moving. Music works as usual.',
                     style: TextStyle(
                       color: BttColors.textSecondary,
                       fontSize: 12.5,
@@ -376,7 +382,7 @@ class _LightOnResourcesCard extends StatelessWidget {
             const SizedBox(width: 10),
             BtFlowToggle(
               value: low,
-              semanticLabel: 'Light on resources',
+              semanticLabel: BtResourceMode.settingsLabel,
               onChanged: (value) => BtResourceMode.setLow(value),
             ),
           ],
@@ -802,10 +808,15 @@ class _FontCardState extends ConsumerState<_FontCard> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['ttf', 'otf'],
-        withData: true,
+        withData: false, // size-check before reading into RAM (item 12)
       );
       if (result == null || result.files.isEmpty) return;
       final picked = result.files.single;
+      if (picked.size > CustomFontService.maxFontBytes) {
+        setState(() => _message =
+            'That font file is too large (over 20 MB).');
+        return;
+      }
       final bytes = picked.bytes ??
           (picked.path != null ? await File(picked.path!).readAsBytes() : null);
       if (bytes == null) {
@@ -1084,6 +1095,7 @@ class V2Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1283,6 +1295,7 @@ class V2Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Padding(
       padding: EdgeInsets.only(left: indent),
       child: Material(

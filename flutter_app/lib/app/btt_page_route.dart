@@ -18,6 +18,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:btmu/app/btt_motion.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 
 class BttPageRoute<T> extends PageRouteBuilder<T> {
   BttPageRoute({
@@ -25,8 +26,14 @@ class BttPageRoute<T> extends PageRouteBuilder<T> {
     super.settings,
     super.fullscreenDialog,
   }) : super(
-          transitionDuration: BttMotion.routeDuration,
-          reverseTransitionDuration: BttMotion.routeReverseDuration,
+          // Minimal experience: pages change instantly, no slide/fade
+          // raster work per navigation.
+          transitionDuration: BtResourceMode.low.value
+              ? Duration.zero
+              : BttMotion.routeDuration,
+          reverseTransitionDuration: BtResourceMode.low.value
+              ? Duration.zero
+              : BttMotion.routeReverseDuration,
           opaque: true,
           maintainState: true,
           pageBuilder: (context, _, __) => builder(context),

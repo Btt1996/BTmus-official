@@ -30,6 +30,10 @@ const kModModuleTypes = {
   // 4.2 (item 5): an addon mini-app definition, imported through Import
   // settings and added to the Addons menu.
   'addon',
+  // Built-in YouTube extractor client profiles (facts only:
+  // name/id/version/user agent/device/OS). A mod can refresh the
+  // client list when YouTube retires a client; it cannot add code.
+  'youtube',
 };
 
 class ModException implements Exception {

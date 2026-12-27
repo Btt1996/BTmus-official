@@ -61,6 +61,7 @@ class _AddonsScreenState extends ConsumerState<AddonsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final all = [...builtinAddons, ..._extra];
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -127,6 +128,7 @@ class _AddonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -154,8 +156,8 @@ class _AddonCard extends StatelessWidget {
                   children: [
                     Text(
                       addon.name,
-                      style: const TextStyle(
-                        color: Color(0xFFFAF9F5),
+                      style: TextStyle(
+                        color: BttColors.textPrimary,
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
@@ -163,8 +165,8 @@ class _AddonCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       addon.description,
-                      style: const TextStyle(
-                        color: Color(0x9EFAF9F5),
+                      style: TextStyle(
+                        color: BttColors.textPrimary.withValues(alpha: 0.62),
                         fontSize: 12.5,
                         height: 1.4,
                       ),
@@ -178,10 +180,10 @@ class _AddonCard extends StatelessWidget {
                   child: V2Pill('ONE FILE'),
                 )
               else
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(left: 8),
                   child: Icon(Icons.chevron_right_rounded,
-                      color: Color(0x8CFAF9F5), size: 20),
+                      color: BttColors.textPrimary.withValues(alpha: 0.55), size: 20),
                 ),
             ],
           ),
@@ -390,6 +392,7 @@ class _AddonScreenState extends ConsumerState<AddonScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final addon = widget.addon;
     final result = _result;
     return Scaffold(
@@ -468,8 +471,8 @@ class _AddonScreenState extends ConsumerState<AddonScreen> {
                     result.items.length == 1
                         ? '1 file'
                         : '${result.items.length} files',
-                    style: const TextStyle(
-                        color: Color(0xFFFAF9F5), fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                        color: BttColors.textPrimary, fontWeight: FontWeight.w700),
                   ),
                 ),
                 TextButton(
@@ -534,12 +537,12 @@ class _AddonScreenState extends ConsumerState<AddonScreen> {
               ? TextInputType.multiline
               : TextInputType.text),
       maxLines: f.kind == AddonFieldKind.multiline ? 4 : 1,
-      style: const TextStyle(color: Color(0xFFFAF9F5)),
+      style: TextStyle(color: BttColors.textPrimary),
       decoration: InputDecoration(
         labelText: f.required ? '${f.label} *' : f.label,
         hintText: f.hint.isEmpty ? null : f.hint,
-        labelStyle: const TextStyle(color: Color(0x9EFAF9F5)),
-        hintStyle: const TextStyle(color: Color(0x66FAF9F5)),
+        labelStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62)),
+        hintStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.40)),
       ),
     );
   }
@@ -553,15 +556,15 @@ class _AddonScreenState extends ConsumerState<AddonScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(item.title,
-              style: const TextStyle(
-                  color: Color(0xFFFAF9F5),
+              style: TextStyle(
+                  color: BttColors.textPrimary,
                   fontSize: 15,
                   fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           Text(item.url.toString(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Color(0x9EFAF9F5), fontSize: 12)),
+              style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12)),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: _downloadingAll ? null : () => _downloadOne(item),
@@ -606,8 +609,8 @@ class _AddonScreenState extends ConsumerState<AddonScreen> {
                 Text(item.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Color(0xFFFAF9F5),
+                    style: TextStyle(
+                        color: BttColors.textPrimary,
                         fontSize: 14.5,
                         fontWeight: FontWeight.w600)),
                 Text(
@@ -618,7 +621,7 @@ class _AddonScreenState extends ConsumerState<AddonScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style:
-                      const TextStyle(color: Color(0x9EFAF9F5), fontSize: 12),
+                      TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12),
                 ),
               ],
             ),

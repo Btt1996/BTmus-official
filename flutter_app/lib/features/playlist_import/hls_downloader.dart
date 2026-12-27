@@ -30,6 +30,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../../app/perf/resource_mode.dart';
 import '../../core/networking/safe_url.dart';
 import 'aes128.dart';
 import 'm3u_parser.dart';
@@ -48,7 +49,8 @@ class HlsDownloader {
 
   static const int _playlistCapBytes = 2 * 1024 * 1024;
   static const int _segmentCapBytes = 64 * 1024 * 1024;
-  static const int _concurrency = 4;
+  // Minimal experience halves parallel segment downloads (item 12).
+  static int get _concurrency => BtResourceMode.low.value ? 2 : 4;
   static const int _maxMasterDepth = 3;
 
   /// Downloads the VOD stream at [playlistUrl] into [outFile].
@@ -258,18 +260,34 @@ class HlsDownloader {
       await tmp.rename(part.path);
       return;
     }
-    // Encrypted segment: bounded by the 64 MB per-segment cap, so
-    // reading it whole for decryption keeps memory bounded.
-    final cipher = await tmp.readAsBytes();
-    final List<int> plain;
+    // Encrypted segment: stream-decrypt file -> file (item 12).
+    // The old path read the whole segment (up to the 64 MB cap,
+    // times 4 workers) into RAM plus a plaintext copy.
+    final plainTmp = File('${part.path}.plain.tmp');
+    final sink = plainTmp.openWrite();
     try {
-      plain = aes128CbcDecrypt(cipher, key, iv!);
+      final decryptor = Aes128CbcDecryptor(key, iv!);
+      var sinceFlush = 0;
+      await for (final chunk in tmp.openRead()) {
+        final plain = decryptor.add(chunk);
+        if (plain.isNotEmpty) {
+          sink.add(plain);
+          sinceFlush += plain.length;
+          if (sinceFlush >= 512 * 1024) {
+            sinceFlush = 0;
+            await sink.flush();
+          }
+        }
+      }
+      sink.add(decryptor.finish());
+      await sink.flush();
+      await sink.close();
     } on FormatException catch (e) {
+      await sink.close();
+      if (await plainTmp.exists()) await plainTmp.delete();
       throw HlsDownloadException(
           'Could not decrypt segment $url (${e.message}).');
     }
-    final plainTmp = File('${part.path}.plain.tmp');
-    await plainTmp.writeAsBytes(plain, flush: true);
     await plainTmp.rename(part.path);
     if (await tmp.exists()) await tmp.delete();
   }

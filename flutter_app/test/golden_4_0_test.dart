@@ -343,7 +343,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     // Open: panel with all four functions.
     expect(find.byKey(const ValueKey('player-options-panel')), findsOneWidget);
-    for (final label in ['Queue', 'Lyrics', 'Equaliser', 'Volume', 'Scan data of song']) {
+    for (final label in ['Queue', 'Lyrics', 'Equaliser', 'Volume', 'Scan data of song', 'BT Connect', 'Jam']) {
       expect(find.text(label), findsWidgets, reason: label);
     }
     await expectLater(find.byType(MaterialApp),
@@ -409,7 +409,10 @@ void main() {
     expect(slider.max, 3.0);
     slider.onChanged!(2.5);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Volume 100%'), findsOneWidget);
+    // Item 8: no "Volume 100%" pill text; ring is the percentage,
+    // bar still reads 100% while adjusting.
+    expect(find.text('Volume 100%'), findsNothing);
+    expect(find.text('100%'), findsWidgets);
     expect(find.textContaining('enable over 100% in Settings'),
         findsOneWidget);
     await expectLater(find.byType(MaterialApp),

@@ -72,6 +72,13 @@ class TagSaveResult {
 /// identical image, then renamed over the original. On any failure the
 /// original file is intact and the temporary file is removed.
 abstract final class TagWriter {
+  /// Largest song rewritten in memory (item 12: was 48 MB, peak
+  /// ~2-3x that). Above this, tags/cover stay DB+sidecar only.
+  static const int defaultMaxFileBytes = 32 * 1024 * 1024;
+
+  /// Minimal-experience cap passed by callers.
+  static const int minimalMaxFileBytes = 16 * 1024 * 1024;
+
   static const Set<String> _supported = {
     'mp3',
     'm4a',
@@ -98,6 +105,7 @@ abstract final class TagWriter {
     required String format,
     required Uint8List image,
     required String mimeType,
+    int maxFileBytes = defaultMaxFileBytes,
   }) async {
     if (image.isEmpty) {
       throw const TagWriterException('Cover image is empty.');
@@ -112,6 +120,7 @@ abstract final class TagWriter {
       image: image,
       mimeType: mimeType,
       keepBackup: false,
+      maxFileBytes: maxFileBytes,
     );
     return saved.result;
   }
@@ -130,6 +139,7 @@ abstract final class TagWriter {
     Uint8List? cover,
     String? coverMimeType,
     bool keepBackup = true,
+    int maxFileBytes = defaultMaxFileBytes,
   }) =>
       saveMetadata(
         file: file,
@@ -139,6 +149,7 @@ abstract final class TagWriter {
         image: cover,
         mimeType: coverMimeType,
         keepBackup: keepBackup,
+        maxFileBytes: maxFileBytes,
       );
 
   /// Saves [tags] (title/artist/album/genre) and optionally [image] cover
@@ -159,6 +170,7 @@ abstract final class TagWriter {
     Uint8List? image,
     String? mimeType,
     bool keepBackup = true,
+    int maxFileBytes = defaultMaxFileBytes,
   }) async {
     final normalized = _normalizeFormat(format);
     if (!_supported.contains(normalized)) {
@@ -169,12 +181,13 @@ abstract final class TagWriter {
       throw const TagWriterException('Nothing to save into the song file.');
     }
     final mime = (mimeType ?? 'image/jpeg').trim().toLowerCase();
-    // Crash guard (Ahmed 2026-12-25 item 6): in-memory tag rewrite
-    // holds ~2x file size. A huge FLAC in RAM jetsams the app and
-    // takes other apps with it. Above the cap, keep cover/tags in
-    // DB+sidecar only and never touch the file.
+    // Crash guard (Ahmed 2026-12-25 item 6; cap lowered item 12):
+    // in-memory tag rewrite holds ~2-3x file size. A huge FLAC in
+    // RAM jetsams the app. Above the cap, keep cover/tags in
+    // DB+sidecar only and never touch the file. Minimal experience
+    // callers pass a lower cap.
     try {
-      if (await file.length() > 48 * 1024 * 1024) {
+      if (await file.length() > maxFileBytes) {
         return const TagSaveResult(TagEmbedResult.sidecarOnly);
       }
     } on FileSystemException catch (e) {

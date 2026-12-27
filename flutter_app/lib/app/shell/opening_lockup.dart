@@ -4,7 +4,9 @@ import 'dart:math' as math;
 
 import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/theme/font_scope.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -28,6 +30,19 @@ class OpeningLockup extends StatefulWidget {
       {super.key,
       this.glideDelay = const Duration(milliseconds: 350),
       this.curtain = true});
+
+  /// Fix 2 (Ahmed 2026-12-27): the opening glide plays ONCE per app
+  /// run. The shell hides this header over the fullscreen player
+  /// with Visibility(maintainState: false), which unmounts it; on
+  /// return a fresh State replayed centre -> corner, so the logo
+  /// moved when switching screens. This flag survives remounts:
+  /// after the first settle the corner lockup renders static
+  /// (plain Positioned, no AnimatedPositioned/AnimatedSwitcher)
+  /// forever, whatever tab/screen is shown. Opening unchanged.
+  static bool _openingPlayed = false;
+
+  @visibleForTesting
+  static void debugResetOpening() => _openingPlayed = false;
   final Duration glideDelay;
 
   /// The curtain that hides the app until the BT animation has
@@ -38,7 +53,11 @@ class OpeningLockup extends StatefulWidget {
 }
 
 class _OpeningLockupState extends State<OpeningLockup> {
-  bool _settled = false;
+  bool _settled = OpeningLockup._openingPlayed;
+
+  /// True once the glide has finished (or on any remount after it):
+  /// the logo is then plain-positioned and can never animate again.
+  bool _static = OpeningLockup._openingPlayed;
   Timer? _timer;
   @override
   void initState() {
@@ -52,9 +71,26 @@ class _OpeningLockupState extends State<OpeningLockup> {
         // font scope simply stays at its default.
       }
     });
-    _timer = Timer(widget.glideDelay, () {
-      if (mounted) setState(() => _settled = true);
-    });
+    if (!_settled) {
+      _timer = Timer(widget.glideDelay, () {
+        OpeningLockup._openingPlayed = true;
+        if (mounted) setState(() => _settled = true);
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduced motion settles instantly; record it as played so
+    // turning animations back on cannot replay the glide.
+    if (MediaQuery.disableAnimationsOf(context) ||
+        BtResourceMode.low.value) {
+      // Minimal experience: no opening glide, logo starts settled.
+      OpeningLockup._openingPlayed = true;
+      _settled = true;
+      _static = true;
+    }
   }
 
   @override
@@ -65,7 +101,8 @@ class _OpeningLockupState extends State<OpeningLockup> {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final settled = _settled || reduce;
     final size = MediaQuery.sizeOf(context);
     final safe = MediaQuery.paddingOf(context);
@@ -77,28 +114,82 @@ class _OpeningLockupState extends State<OpeningLockup> {
     // IgnorePointer/Visibility (ParentDataWidget -> grey error veil).
     return Stack(
         children: [
-          AnimatedPositioned(
-            duration:
-                reduce ? Duration.zero : const Duration(milliseconds: 800),
-            curve: Curves.easeOutCubic,
-            left: settled ? cornerLeft : size.width / 2 - 115,
-            top: settled ? top : size.height / 2 - 55,
-            width: settled ? 96 : 230,
-            child: IgnorePointer(
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: AnimatedSwitcher(
-                  duration: reduce
-                      ? Duration.zero
-                      : const Duration(milliseconds: 500),
-                  child: KeyedSubtree(
-                    key: ValueKey(settled),
-                    child: _Lockup(compact: settled, light: light),
+          // Item 7 (Ahmed 2026-12-27): no top board/bar. The lockup
+          // and moon/RAM float pinned over scrolling content; this
+          // soft fluid fade (field colour dissolving to transparent)
+          // is the only thing behind them, so text scrolling under
+          // fades softly — never a hard two-colour split, never a
+          // boundary crossing text. Pointer-transparent.
+          if (settled)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: safe.top + 92,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, 0.55, 1],
+                      colors: [
+                        (light
+                                ? const Color(0xFF84A7C0)
+                                : const Color(0xFF052138))
+                            .withValues(alpha: 0.52),
+                        (light
+                                ? const Color(0xFF84A7C0)
+                                : const Color(0xFF052138))
+                            .withValues(alpha: 0.26),
+                        (light
+                                ? const Color(0xFF84A7C0)
+                                : const Color(0xFF052138))
+                            .withValues(alpha: 0),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          if (_static || reduce)
+            // Settled for good: plain Positioned, no animation
+            // widgets at all — tab switches, scroll, rebuilds and
+            // remounts cannot move the logo.
+            Positioned(
+              left: cornerLeft,
+              top: top,
+              width: 96,
+              child: IgnorePointer(
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: _Lockup(compact: true, light: light),
+                ),
+              ),
+            )
+          else
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 800),
+              curve: Curves.easeOutCubic,
+              left: settled ? cornerLeft : size.width / 2 - 115,
+              top: settled ? top : size.height / 2 - 55,
+              width: settled ? 96 : 230,
+              onEnd: () {
+                if (settled && mounted) setState(() => _static = true);
+              },
+              child: IgnorePointer(
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 500),
+                    child: KeyedSubtree(
+                      key: ValueKey(settled),
+                      child: _Lockup(compact: settled, light: light),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           // Item 18 top-right controls, only once settled so the
           // opening composition stays clean.
           Positioned(
@@ -139,7 +230,10 @@ class _Lockup extends StatelessWidget {
       key: ValueKey(compact ? 'bt-lockup-corner' : 'bt-lockup-centre'),
       height: height,
       width: height * 900 / 431,
+      // Decode at display size, never the native sheet (item 12).
+      cacheWidth: (height * 900 / 431 * 3).round(),
       fit: BoxFit.contain,
+      gaplessPlayback: true,
       // Logo must never be an empty intro: if the asset ever fails,
       // draw the BT mark as text in ivory instead of nothing.
       errorBuilder: (_, __, ___) => Text(
@@ -246,62 +340,6 @@ class _TopRightControlsState extends State<_TopRightControls> {
     return '${(rss / (1024 * 1024)).round()} MB';
   }
 
-  Future<void> _openThemeMenu(BuildContext anchorContext) async {
-    final box = anchorContext.findRenderObject() as RenderBox?;
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (box == null || overlay == null) return;
-    final position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        box.localToGlobal(Offset.zero, ancestor: overlay),
-        box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-      ),
-      Offset.zero & overlay.size,
-    );
-    final current = BtThemeChoice.choice.value;
-    final picked = await showMenu<String>(
-      context: context,
-      position: position,
-      items: [
-        _themeItem('dark', 'Dark', _ChromeIconKind.moon, current),
-        _themeItem('light', 'Light', _ChromeIconKind.sun, current),
-        _themeItem('system', 'System', _ChromeIconKind.system, current),
-      ],
-    );
-    if (picked != null) await BtThemeChoice.setChoice(picked);
-  }
-
-  PopupMenuItem<String> _themeItem(
-      String value, String label, _ChromeIconKind kind, String current) {
-    final selected = value == current;
-    return PopupMenuItem<String>(
-      value: value,
-      child: Row(
-        children: [
-          CustomPaint(
-            size: const Size(20, 20),
-            painter: _ChromeIconPainter(kind: kind, color: _ink),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(label,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                )),
-          ),
-          if (selected)
-            CustomPaint(
-              size: const Size(16, 16),
-              painter:
-                  _ChromeIconPainter(kind: _ChromeIconKind.check, color: _ink),
-            ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _openRamSheet() async {
     _readRss();
     await showModalBottomSheet<void>(
@@ -330,22 +368,22 @@ class _TopRightControlsState extends State<_TopRightControls> {
           children: [
             Semantics(
               button: true,
-              label: 'Theme: $choice. Tap to change',
-              child: Builder(
-                builder: (anchorContext) => InkWell(
-                  onTap: () => _openThemeMenu(anchorContext),
-                  borderRadius: BorderRadius.circular(999),
-                  child: Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: Icon(
-                      switch (kind) {
-                        _ChromeIconKind.sun => Icons.light_mode_rounded,
-                        _ChromeIconKind.system => Icons.contrast_rounded,
-                        _ => Icons.dark_mode_rounded,
-                      },
-                      size: 23,
-                      color: _ink,
-                    ),
+              // Fix 3: one tap cycles moon -> sun -> half-and-half.
+              label:
+                  'Theme: $choice. Tap for ${BtThemeChoice.nextChoice(choice)}',
+              child: InkWell(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  unawaited(BtThemeChoice.cycle());
+                },
+                borderRadius: BorderRadius.circular(999),
+                child: Padding(
+                  padding: const EdgeInsets.all(9),
+                  // Real drawn icon per state (Ahmed: no emoji, no
+                  // glyph, no icon-font substitute).
+                  child: CustomPaint(
+                    size: const Size(23, 23),
+                    painter: _ChromeIconPainter(kind: kind, color: _ink),
                   ),
                 ),
               ),
@@ -497,76 +535,70 @@ class _RamSheetState extends State<_RamSheet> {
   }
 }
 
-enum _ChromeIconKind { sun, moon, system, ram, check }
+enum _ChromeIconKind { sun, moon, system }
 
-/// Drawn chrome icons (Ahmed: real drawn icons, never glyphs/emoji).
+/// Drawn theme icons (Ahmed fix 3: real drawn icon per state, never
+/// emoji/glyph/icon-font). Moon = thick crescent (~75% moon, never
+/// a full disc), sun = disc with rays, system = half crescent moon
+/// (left) / half sun with rays (right).
 class _ChromeIconPainter extends CustomPainter {
   const _ChromeIconPainter({required this.kind, required this.color});
   final _ChromeIconKind kind;
   final Color color;
 
+  /// Crescent: outer disc minus an offset bite disc. The small
+  /// offset keeps ~75% of the moon — a fat crescent, not a sliver
+  /// and not a full moon.
+  Path _crescent(Offset c, double r) {
+    final outer = Path()
+      ..addOval(Rect.fromCircle(center: c, radius: r * 0.86));
+    final bite = Path()
+      ..addOval(Rect.fromCircle(
+        center: c + Offset(r * 0.46, -r * 0.34),
+        radius: r * 0.70,
+      ));
+    return Path.combine(PathOperation.difference, outer, bite);
+  }
+
+  void _sun(Canvas canvas, Offset c, double r, Paint fill, Paint ray,
+      {bool rightHalfOnly = false}) {
+    canvas.drawCircle(c, r * 0.40, fill);
+    for (var i = 0; i < 8; i++) {
+      final a = i * math.pi / 4;
+      // Right half keeps the rays pointing right/up-right/down-right
+      // (and the verticals, clipped by the caller's half clip).
+      if (rightHalfOnly && math.cos(a) < -0.01) continue;
+      final dir = Offset(math.cos(a), math.sin(a));
+      canvas.drawLine(c + dir * r * 0.58, c + dir * r * 0.90, ray);
+    }
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final r = size.width / 2;
-    final stroke = Paint()
+    final fill = Paint()..color = color;
+    final ray = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.9
+      ..strokeWidth = size.width * 0.095
       ..strokeCap = StrokeCap.round;
-    final fill = Paint()..color = color;
     switch (kind) {
       case _ChromeIconKind.sun:
-        canvas.drawCircle(c, r * 0.42, stroke);
-        for (var i = 0; i < 8; i++) {
-          final a = i * math.pi / 4;
-          canvas.drawLine(
-            c + Offset(math.cos(a), math.sin(a)) * r * 0.62,
-            c + Offset(math.cos(a), math.sin(a)) * r * 0.92,
-            stroke,
-          );
-        }
+        _sun(canvas, c, r, fill, ray);
       case _ChromeIconKind.moon:
-        final path = Path()
-          ..addArc(Rect.fromCircle(center: c, radius: r * 0.82),
-              -math.pi * 0.42, math.pi * 1.55);
-        canvas.drawPath(path, stroke);
-        final inner = Path()
-          ..addArc(
-              Rect.fromCircle(
-                  center: c + Offset(r * 0.42, -r * 0.28), radius: r * 0.66),
-              math.pi * 0.62,
-              math.pi * 1.1);
-        canvas.drawPath(inner, stroke);
+        canvas.drawPath(_crescent(c, r), fill);
       case _ChromeIconKind.system:
-        canvas.drawCircle(c, r * 0.8, stroke);
-        canvas.drawArc(Rect.fromCircle(center: c, radius: r * 0.8),
-            -math.pi / 2, math.pi, false, fill);
-      case _ChromeIconKind.ram:
-        final chip = RRect.fromRectAndRadius(
-          Rect.fromCenter(center: c, width: r * 1.25, height: r * 1.05),
-          const Radius.circular(3),
-        );
-        canvas.drawRRect(chip, stroke);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromCenter(center: c, width: r * 0.55, height: r * 0.42),
-            const Radius.circular(2),
-          ),
-          fill,
-        );
-        for (final dx in [-0.42, 0.0, 0.42]) {
-          canvas.drawLine(Offset(c.dx + dx * r, c.dy - r * 0.82),
-              Offset(c.dx + dx * r, c.dy - r * 0.55), stroke);
-          canvas.drawLine(Offset(c.dx + dx * r, c.dy + r * 0.55),
-              Offset(c.dx + dx * r, c.dy + r * 0.82), stroke);
-        }
-      case _ChromeIconKind.check:
-        final path = Path()
-          ..moveTo(c.dx - r * 0.62, c.dy + r * 0.02)
-          ..lineTo(c.dx - r * 0.18, c.dy + r * 0.5)
-          ..lineTo(c.dx + r * 0.66, c.dy - r * 0.52);
-        canvas.drawPath(path, stroke..strokeWidth = 2.2);
+        // Left half: crescent moon. Right half: sun. One vertical
+        // seam through the centre so it reads half-and-half.
+        canvas.save();
+        canvas.clipRect(Rect.fromLTRB(0, 0, c.dx, size.height));
+        canvas.drawPath(_crescent(c, r), fill);
+        canvas.restore();
+        canvas.save();
+        canvas.clipRect(Rect.fromLTRB(c.dx, 0, size.width, size.height));
+        _sun(canvas, c, r, fill, ray, rightHalfOnly: true);
+        canvas.restore();
     }
   }
 

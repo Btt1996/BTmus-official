@@ -6,15 +6,20 @@
 // spike-gated and is not faked here. Pills are facts: PLAYING only
 // while actually playing, CONNECTED only with a live peer.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/platform_copy.dart';
 import '../../app/providers/app_providers.dart';
 import '../../app/theme/btt_theme.dart';
 import '../../app/widgets/bt_sea_widgets.dart';
+import 'btshare_icon.dart';
+import 'btshare_peer.dart';
+import 'btshare_wordmark.dart';
 import 'connect_identity.dart';
 import 'connect_library.dart';
 import 'connect_library_screen.dart';
@@ -24,6 +29,7 @@ import 'connect_providers.dart';
 import 'connect_remote_screen.dart';
 import 'connect_service.dart';
 import 'jam_screen.dart';
+import '../cloud_provider/cloud_provider_ui.dart';
 
 class ConnectScreen extends ConsumerWidget {
   const ConnectScreen({super.key});
@@ -43,6 +49,7 @@ class _ConnectBody extends StatefulWidget {
 
 class _ConnectBodyState extends State<_ConnectBody> {
   bool _showId = false;
+  final BtshareService _btshare = BtshareService();
 
   ConnectService get service => widget.service;
 
@@ -53,6 +60,7 @@ class _ConnectBodyState extends State<_ConnectBody> {
     // its Local Network prompt (a background first try is silently denied).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(service.startIfConfigured());
+      unawaited(_btshare.load());
     });
   }
 
@@ -113,6 +121,7 @@ class _ConnectBodyState extends State<_ConnectBody> {
         ),
       ),
     );
+    controller.dispose();
     if (entered != null && mounted) await service.setId(entered);
   }
 
@@ -153,6 +162,7 @@ class _ConnectBodyState extends State<_ConnectBody> {
         ],
       ),
     );
+    controller.dispose();
     if (name != null && mounted) await service.setDeviceName(name);
   }
 
@@ -218,6 +228,10 @@ class _ConnectBodyState extends State<_ConnectBody> {
                     label: const Text('Search again'),
                   ),
                 ],
+                const SizedBox(height: BttSpacing.s32),
+                _btshareSection(text),
+                const SizedBox(height: BttSpacing.s32),
+                const CloudProvidersSection(),
                 if (service.status != null) ...[
                   const SizedBox(height: BttSpacing.s16),
                   Text(service.status!,
@@ -287,14 +301,14 @@ class _ConnectBodyState extends State<_ConnectBody> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'Your Connect ID',
                       style: TextStyle(
-                        color: Color(0xFFFAF9F5),
+                        color: BttColors.textPrimary,
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
@@ -303,7 +317,7 @@ class _ConnectBodyState extends State<_ConnectBody> {
                     Text(
                       'Entered once, always yours',
                       style:
-                          TextStyle(color: Color(0x9EFAF9F5), fontSize: 12.5),
+                          TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12.5),
                     ),
                   ],
                 ),
@@ -419,7 +433,7 @@ class _ConnectBodyState extends State<_ConnectBody> {
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                   style:
-                      const TextStyle(color: Color(0xB3FAF9F5), fontSize: 12),
+                      TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.70), fontSize: 12),
                 ),
               ),
               const SizedBox(height: 10),
@@ -654,6 +668,246 @@ class _ConnectBodyState extends State<_ConnectBody> {
     );
   }
 
+
+  // ---- BT ecosystem: BTshare (item 9) ----
+  Widget _btshareSection(TextTheme text) {
+    return ListenableBuilder(
+      listenable: _btshare,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _eyebrow('BT ecosystem'),
+          const SizedBox(height: BttSpacing.s8),
+          _note('BTmus is not alone. BTshare is the other BT app — '
+              'files and clipboard with your TV/PC, remote and Live. '
+              'Add it here and it lives beside your BTmus devices. '
+              'BTshare receives files; it does not play music or Jam.'),
+          const SizedBox(height: BttSpacing.s12),
+          if (_btshare.loaded)
+            for (final peer in _btshare.peers) _btshareRow(peer, text),
+          OutlinedButton.icon(
+            onPressed: () => unawaited(_addBtshare()),
+            icon: Image.memory(btshareIconBytes,
+                width: 20, height: 20, cacheWidth: 60, cacheHeight: 60),
+            label: BtshareActionLabel(
+                _btshare.peers.isEmpty ? 'Add' : 'Add another'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _btshareRow(BtsharePeer peer, TextTheme text) {
+    final reachable = peer.presence == BtsharePresence.reachable;
+    final lastSeen = peer.lastSeenMs == null
+        ? 'never seen yet'
+        : 'last seen ${DateTime.fromMillisecondsSinceEpoch(peer.lastSeenMs!).toLocal()}'
+            .split('.')
+            .first;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: v2Glass(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.memory(btshareIconBytes,
+                    width: 44, height: 44, cacheWidth: 132, cacheHeight: 132),
+              ),
+              const SizedBox(width: BttSpacing.s16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const BtshareWordmark(height: 24),
+                    const SizedBox(height: 4),
+                    Text(
+                        '${peer.presence.label} · ${peer.hostLabel} · $lastSeen',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: BttColors.textSecondary, fontSize: 12.5)),
+                  ],
+                ),
+              ),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                    color: reachable
+                        ? BttColors.success
+                        : BttColors.textMuted,
+                    shape: BoxShape.circle),
+              ),
+            ],
+          ),
+          const SizedBox(height: BttSpacing.s12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(
+              onPressed: () => unawaited(launchUrl(Uri.parse(peer.appUrl),
+                  mode: LaunchMode.externalApplication)),
+              icon: const Icon(Icons.open_in_new_rounded, size: 17),
+              label: const BtshareActionLabel('Open'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => unawaited(_testBtshare(peer)),
+              icon: const Icon(Icons.wifi_tethering_rounded, size: 17),
+              label: const Text('Test'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => unawaited(_sendSongToBtshare(peer)),
+              icon: const Icon(Icons.upload_file_rounded, size: 17),
+              label: const Text('Send current song'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => unawaited(_addBtshare(repair: peer)),
+              icon: const Icon(Icons.link_rounded, size: 17),
+              label: const Text('Re-pair'),
+            ),
+            TextButton(
+              onPressed: () => unawaited(_confirm(
+                'Remove BTshare?',
+                'BTmus forgets this BTshare and its pairing token. '
+                    'BTshare itself is untouched.',
+                () => _btshare.remove(peer),
+              )),
+              child:
+                  Text('Remove', style: TextStyle(color: BttColors.danger)),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _testBtshare(BtsharePeer peer) async {
+    final presence = await _btshare.refreshPresence(peer);
+    _snack('BTshare: ${presence.label}');
+  }
+
+  Future<void> _sendSongToBtshare(BtsharePeer peer) async {
+    final track = service.currentTrackForShare;
+    if (track == null) {
+      _snack('Play a song first, then send it to BTshare.');
+      return;
+    }
+    final file = File(track.localFilePath);
+    if (!await file.exists()) {
+      _snack('Song file is missing on this phone.');
+      return;
+    }
+    try {
+      final saved = await _btshare.sendFile(
+          peer, file, file.uri.pathSegments.last);
+      _snack(saved > 0
+          ? 'Sent "${track.title}" to BTshare.'
+          : 'BTshare saved nothing.');
+      unawaited(_btshare.refreshPresence(peer));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _addBtshare({BtsharePeer? repair}) async {
+    final address = TextEditingController(text: repair?.baseUrl ?? '');
+    final code = TextEditingController();
+    String? problem;
+    var busy = false;
+    final done = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Row(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(btshareIconBytes,
+                  width: 32, height: 32, cacheWidth: 96, cacheHeight: 96),
+            ),
+            const SizedBox(width: 10),
+            BtshareActionLabel(repair == null ? 'Add' : 'Re-pair', height: 19),
+          ]),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'BTshare has its own pairing code, shown under the QR '
+                  'on BTTv — not your BTmus Connect code. Paste the QR '
+                  'link, or type the BTshare address and code.',
+                  style: TextStyle(
+                      color: BttColors.textSecondary, fontSize: 13.5),
+                ),
+                const SizedBox(height: BttSpacing.s16),
+                TextField(
+                  controller: address,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'BTshare address or QR link',
+                    hintText: 'https://… or 192.168.1.10',
+                  ),
+                ),
+                const SizedBox(height: BttSpacing.s12),
+                TextField(
+                  controller: code,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    labelText: 'BTshare code',
+                    hintText: 'BT-XXXX-XXXX-XXXX-XXXX-XXXX',
+                    errorText: problem,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(context, false),
+                child: const Text('Cancel')),
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setLocal(() {
+                        busy = true;
+                        problem = null;
+                      });
+                      final result =
+                          await _btshare.add(address.text, code.text);
+                      if (!context.mounted) return;
+                      if (result == null) {
+                        Navigator.pop(context, true);
+                      } else {
+                        setLocal(() {
+                          busy = false;
+                          problem = result;
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Pairing…' : 'Pair'),
+            ),
+          ],
+        ),
+      ),
+    );
+    address.dispose();
+    code.dispose();
+    if (done == true) _snack('BTshare added to Connect.');
+  }
+
   Widget _step(String n, String title, String body) => Container(
         padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
@@ -696,7 +950,7 @@ class _DottedLinkPainter extends CustomPainter {
     final paint = Paint()
       ..color = live
           ? const Color(0xFFFF9BB0).withValues(alpha: 0.85)
-          : const Color(0xFFFAF9F5).withValues(alpha: 0.45)
+          : BttColors.textPrimary.withValues(alpha: 0.45)
       ..style = PaintingStyle.fill;
     // Quadratic curve dipping between the cards, dots along it.
     const steps = 15;
@@ -709,7 +963,9 @@ class _DottedLinkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DottedLinkPainter old) => old.live != live;
+  // Colour reads BttColors statics, so a theme flip must repaint
+  // even when [live] is unchanged.
+  bool shouldRepaint(_DottedLinkPainter old) => true;
 }
 
 // ─── Design v2 shared pieces (lane-local copies; bt_sea_widgets is
@@ -720,13 +976,22 @@ class _DottedLinkPainter extends CustomPainter {
 
 /// v2 `.glass` card decoration.
 BoxDecoration v2Glass({double radius = 28}) => BoxDecoration(
-      gradient: const LinearGradient(
+      // Fix 3: glass follows the chosen brightness — ivory glass
+      // on the dark sea, deeper ivory/beige glass on the pale sea
+      // (same values as the settings copy).
+      gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0x1CFAF9F5), Color(0x09FAF9F5)],
+        colors: BttColors.isLight
+            ? const [Color(0xB8FAF9F5), Color(0x8CEDE6D6)]
+            : const [Color(0x1CFAF9F5), Color(0x09FAF9F5)],
       ),
       borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: const Color(0x29FAF9F5)),
+      border: Border.all(
+        color: BttColors.isLight
+            ? const Color(0x2E052138)
+            : const Color(0x29FAF9F5),
+      ),
       boxShadow: const [
         BoxShadow(
           color: Color(0x73000000),
@@ -750,13 +1015,14 @@ class V2Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           eyebrow.toUpperCase(),
-          style: const TextStyle(
-            color: Color(0x9EFAF9F5),
+          style: TextStyle(
+            color: BttColors.textPrimary.withValues(alpha: 0.62),
             fontSize: 10.5,
             letterSpacing: 2.7,
           ),
@@ -764,8 +1030,8 @@ class V2Head extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           headline,
-          style: const TextStyle(
-            color: Color(0xFFFAF9F5),
+          style: TextStyle(
+            color: BttColors.textPrimary,
             fontSize: 40,
             height: 0.98,
             letterSpacing: -0.4,
@@ -775,8 +1041,8 @@ class V2Head extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           sub,
-          style: const TextStyle(
-            color: Color(0xA8FAF9F5),
+          style: TextStyle(
+            color: BttColors.textPrimary.withValues(alpha: 0.66),
             fontSize: 14,
             height: 1.45,
           ),
@@ -948,6 +1214,7 @@ class V2Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Padding(
       padding: EdgeInsets.only(left: indent),
       child: Material(
@@ -968,8 +1235,8 @@ class V2Card extends StatelessWidget {
                     children: [
                       Text(
                         title,
-                        style: const TextStyle(
-                          color: Color(0xFFFAF9F5),
+                        style: TextStyle(
+                          color: BttColors.textPrimary,
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
                         ),
@@ -977,8 +1244,8 @@ class V2Card extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         subtitle,
-                        style: const TextStyle(
-                          color: Color(0x9EFAF9F5),
+                        style: TextStyle(
+                          color: BttColors.textPrimary.withValues(alpha: 0.62),
                           fontSize: 12.5,
                           height: 1.4,
                         ),
@@ -991,9 +1258,9 @@ class V2Card extends StatelessWidget {
                   trailing!,
                 ] else if (chevron) ...[
                   const SizedBox(width: 6),
-                  const Icon(
+                  Icon(
                     Icons.chevron_right_rounded,
-                    color: Color(0x8CFAF9F5),
+                    color: BttColors.textPrimary.withValues(alpha: 0.55),
                     size: 20,
                   ),
                 ],

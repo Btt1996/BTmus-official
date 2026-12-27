@@ -187,7 +187,9 @@ class _ImportCenterScreenState extends ConsumerState<ImportCenterScreen> {
         // Always scrollable: the cards fit most screens, and a swipe
         // must still register for the folding bar.
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(22, 4, 22, 176),
+        // Item 7: starts below floating logo, scrolls beneath it.
+        padding: EdgeInsets.fromLTRB(
+            22, MediaQuery.paddingOf(context).top + 70, 22, 176),
         children: [
           const V2Head(
             eyebrow: 'Import',
@@ -240,7 +242,7 @@ class _ImportCenterScreenState extends ConsumerState<ImportCenterScreen> {
             island: V2Island.terra,
             icon: Icons.smart_display_rounded,
             title: 'YouTube',
-            subtitle: 'Put a song, get it — many provider options',
+            subtitle: 'Paste a link, get the song in your library',
             chevron: true,
             indent: 0,
             onTap: () => _push(const YoutubeImportScreen()),
@@ -311,13 +313,22 @@ class _ImportCenterScreenState extends ConsumerState<ImportCenterScreen> {
 
 /// v2 `.glass` card decoration.
 BoxDecoration v2Glass({double radius = 28}) => BoxDecoration(
-      gradient: const LinearGradient(
+      // Fix 3: glass follows the chosen brightness — ivory glass
+      // on the dark sea, deeper ivory/beige glass on the pale sea
+      // (same values as the settings copy).
+      gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0x1CFAF9F5), Color(0x09FAF9F5)],
+        colors: BttColors.isLight
+            ? const [Color(0xB8FAF9F5), Color(0x8CEDE6D6)]
+            : const [Color(0x1CFAF9F5), Color(0x09FAF9F5)],
       ),
       borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: const Color(0x29FAF9F5)),
+      border: Border.all(
+        color: BttColors.isLight
+            ? const Color(0x2E052138)
+            : const Color(0x29FAF9F5),
+      ),
       boxShadow: const [
         BoxShadow(
           color: Color(0x73000000),
@@ -341,13 +352,14 @@ class V2Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           eyebrow.toUpperCase(),
-          style: const TextStyle(
-            color: Color(0x9EFAF9F5),
+          style: TextStyle(
+            color: BttColors.textPrimary.withValues(alpha: 0.62),
             fontSize: 10.5,
             letterSpacing: 2.7,
           ),
@@ -355,8 +367,8 @@ class V2Head extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           headline,
-          style: const TextStyle(
-            color: Color(0xFFFAF9F5),
+          style: TextStyle(
+            color: BttColors.textPrimary,
             fontSize: 40,
             height: 0.98,
             letterSpacing: -0.4,
@@ -366,8 +378,8 @@ class V2Head extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           sub,
-          style: const TextStyle(
-            color: Color(0xA8FAF9F5),
+          style: TextStyle(
+            color: BttColors.textPrimary.withValues(alpha: 0.66),
             fontSize: 14,
             height: 1.45,
           ),
@@ -539,6 +551,7 @@ class V2Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Padding(
       padding: EdgeInsets.only(left: indent),
       child: Material(
@@ -559,8 +572,8 @@ class V2Card extends StatelessWidget {
                     children: [
                       Text(
                         title,
-                        style: const TextStyle(
-                          color: Color(0xFFFAF9F5),
+                        style: TextStyle(
+                          color: BttColors.textPrimary,
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
                         ),
@@ -568,8 +581,8 @@ class V2Card extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         subtitle,
-                        style: const TextStyle(
-                          color: Color(0x9EFAF9F5),
+                        style: TextStyle(
+                          color: BttColors.textPrimary.withValues(alpha: 0.62),
                           fontSize: 12.5,
                           height: 1.4,
                         ),
@@ -582,9 +595,9 @@ class V2Card extends StatelessWidget {
                   trailing!,
                 ] else if (chevron) ...[
                   const SizedBox(width: 6),
-                  const Icon(
+                  Icon(
                     Icons.chevron_right_rounded,
-                    color: Color(0x8CFAF9F5),
+                    color: BttColors.textPrimary.withValues(alpha: 0.55),
                     size: 20,
                   ),
                 ],

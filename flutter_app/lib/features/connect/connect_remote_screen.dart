@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/perf/resource_mode.dart';
 import '../../app/platform_copy.dart';
 import '../../app/theme/btt_theme.dart';
 import '../../data/models/audio_settings.dart';
@@ -38,7 +39,11 @@ class _ConnectRemoteScreenState extends State<ConnectRemoteScreen> {
   @override
   void initState() {
     super.initState();
+    var ticks = 0;
     _tick = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      ticks++;
+      // Minimal experience: position repaint 500 ms -> 1 s.
+      if (BtResourceMode.low.value && ticks.isOdd) return;
       if (mounted) setState(() {});
     });
   }

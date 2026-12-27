@@ -43,6 +43,77 @@ List<int> aes128CbcDecrypt(List<int> data, List<int> key, List<int> iv) {
   return out.sublist(0, out.length - pad);
 }
 
+/// Streaming AES-128-CBC decryptor (item 12 memory audit): feed
+/// ciphertext in any chunk sizes, get plaintext back, never holding
+/// a whole segment in RAM. The last block is held back until
+/// [finish] so PKCS#7 padding is validated and stripped exactly as
+/// [aes128CbcDecrypt] does. Total ciphertext must be a positive
+/// multiple of 16 bytes.
+class Aes128CbcDecryptor {
+  Aes128CbcDecryptor(List<int> key, List<int> iv) : _prev = List.of(iv) {
+    _checkKeyIv(key, iv);
+    _roundKeys = _expandKey(key);
+  }
+
+  late final List<List<int>> _roundKeys;
+  List<int> _prev;
+  List<int> _pending = [];
+  int _offset = 0; // consumed prefix; compacted per add() call
+  int _totalIn = 0;
+  bool _finished = false;
+
+  /// Decrypt [chunk]; returns the plaintext that is safe to emit
+  /// (all complete blocks except the most recent one, which may
+  /// carry the padding).
+  List<int> add(List<int> chunk) {
+    if (_finished) throw StateError('decryptor already finished');
+    _totalIn += chunk.length;
+    _pending.addAll(chunk);
+    final out = <int>[];
+    // Keep at least one full block buffered for padding.
+    while (_pending.length - _offset > 16) {
+      out.addAll(_decryptNextBlock());
+    }
+    if (_offset > 0) {
+      _pending = _pending.sublist(_offset);
+      _offset = 0;
+    }
+    return out;
+  }
+
+  /// Validate padding and return the final plaintext bytes.
+  List<int> finish() {
+    if (_finished) throw StateError('decryptor already finished');
+    _finished = true;
+    if (_totalIn == 0 || _totalIn % 16 != 0 ||
+        _pending.length - _offset != 16) {
+      throw FormatException(
+          'AES-CBC ciphertext length $_totalIn is not a positive '
+          'multiple of 16');
+    }
+    final last = _decryptNextBlock();
+    final pad = last.last;
+    if (pad < 1 || pad > 16) {
+      throw const FormatException('Invalid PKCS#7 padding');
+    }
+    for (var i = last.length - pad; i < last.length; i++) {
+      if (last[i] != pad) {
+        throw const FormatException('Invalid PKCS#7 padding');
+      }
+    }
+    return last.sublist(0, last.length - pad);
+  }
+
+  List<int> _decryptNextBlock() {
+    final block = _pending.sublist(_offset, _offset + 16);
+    _offset += 16;
+    final dec = _decryptBlock(block, _roundKeys);
+    final out = [for (var i = 0; i < 16; i++) dec[i] ^ _prev[i]];
+    _prev = block;
+    return out;
+  }
+}
+
 /// Encrypts [data] with AES-128-CBC using [key] (16 bytes) and [iv]
 /// (16 bytes), adding PKCS#7 padding. Provided for tests/fixtures;
 /// production code only needs decryption.

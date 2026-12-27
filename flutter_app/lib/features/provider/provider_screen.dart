@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/sharbon/sharbon_signals.dart';
+import 'package:btmu/app/theme/btt_theme.dart';
 import 'package:btmu/core/networking/safe_url.dart';
 import 'package:btmu/data/repositories/library_repository.dart';
 import 'package:btmu/features/import_center/import_center_screen.dart'
@@ -399,6 +400,7 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final active = _active;
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -424,7 +426,7 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
               TextField(
                 controller: _link,
                 keyboardType: TextInputType.url,
-                style: const TextStyle(color: Color(0xFFFAF9F5)),
+                style: TextStyle(color: BttColors.textPrimary),
                 decoration: _input('Provider link', 'https://provider.example'),
                 onSubmitted: (_) => _connect(),
               ),
@@ -450,7 +452,7 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                 TextField(
                   controller: _auth,
                   obscureText: true,
-                  style: const TextStyle(color: Color(0xFFFAF9F5)),
+                  style: TextStyle(color: BttColors.textPrimary),
                   decoration: _input(_needsAuth!.manifest.authLabel, ''),
                 ),
                 const SizedBox(height: 10),
@@ -468,9 +470,9 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
               children: [
                 Text(_ambiguous!.found, style: _subStyle),
                 const SizedBox(height: 6),
-                const Text('How should Btmus use this link?',
+                Text('How should Btmus use this link?',
                     style: TextStyle(
-                        color: Color(0xFFFAF9F5), fontWeight: FontWeight.w700)),
+                        color: BttColors.textPrimary, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, children: [
                   OutlinedButton(
@@ -525,8 +527,8 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(active.name,
-                        style: const TextStyle(
-                            color: Color(0xFFFAF9F5),
+                        style: TextStyle(
+                            color: BttColors.textPrimary,
                             fontSize: 18,
                             fontWeight: FontWeight.w700)),
                     Text(
@@ -548,7 +550,7 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                 Expanded(
                   child: TextField(
                     controller: _search,
-                    style: const TextStyle(color: Color(0xFFFAF9F5)),
+                    style: TextStyle(color: BttColors.textPrimary),
                     decoration: _input('Search songs', 'Title or artist'),
                     onSubmitted: (_) => _doSearch(),
                   ),
@@ -574,7 +576,7 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                       child: TextField(
                         controller: _secondLink,
                         keyboardType: TextInputType.url,
-                        style: const TextStyle(color: Color(0xFFFAF9F5)),
+                        style: TextStyle(color: BttColors.textPrimary),
                         decoration: _input('Second link', 'https://…/playlist'),
                         onSubmitted: (_) => _doResolve(),
                       ),
@@ -601,8 +603,8 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                 maxLines: 1,
                 softWrap: false,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    color: Color(0xFFFAF9F5), fontWeight: FontWeight.w700),
+                style: TextStyle(
+                    color: BttColors.textPrimary, fontWeight: FontWeight.w700),
               ),
               Wrap(alignment: WrapAlignment.end, children: [
                 TextButton(
@@ -623,9 +625,9 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
           ],
           if (_history.isNotEmpty) ...[
             const SizedBox(height: 26),
-            const Text('Previous providers',
+            Text('Previous providers',
                 style: TextStyle(
-                    color: Color(0xFFFAF9F5),
+                    color: BttColors.textPrimary,
                     fontSize: 16,
                     fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
@@ -642,16 +644,16 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
   }
 
   static const _subStyle =
-      TextStyle(color: Color(0x9EFAF9F5), fontSize: 12.5, height: 1.4);
+      TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62), fontSize: 12.5, height: 1.4);
 
   InputDecoration _input(String label, String hint) => InputDecoration(
         labelText: label,
         hintText: hint,
-        labelStyle: const TextStyle(color: Color(0x9EFAF9F5)),
-        hintStyle: const TextStyle(color: Color(0x66FAF9F5)),
+        labelStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.62)),
+        hintStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.40)),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Color(0x29FAF9F5)),
+          borderSide: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.16)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
@@ -688,8 +690,8 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                 Text(item.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Color(0xFFFAF9F5), fontWeight: FontWeight.w700)),
+                    style: TextStyle(
+                        color: BttColors.textPrimary, fontWeight: FontWeight.w700)),
                 Text(
                   [
                     if (item.artist.isNotEmpty) item.artist,
@@ -732,8 +734,8 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(p.name,
-                        style: const TextStyle(
-                            color: Color(0xFFFAF9F5),
+                        style: TextStyle(
+                            color: BttColors.textPrimary,
                             fontWeight: FontWeight.w700)),
                     Text(
                         '${p.baseUrl} · ${p.mode.wire}'
@@ -752,8 +754,8 @@ class _ProviderScreenState extends ConsumerState<ProviderScreen> {
                 },
               ),
               IconButton(
-                icon: const Icon(Icons.delete_outline_rounded,
-                    color: Color(0x9EFAF9F5)),
+                icon: Icon(Icons.delete_outline_rounded,
+                    color: BttColors.textPrimary.withValues(alpha: 0.62)),
                 tooltip: 'Disconnect and remove from history',
                 onPressed: () async {
                   await _store.remove(p.id);

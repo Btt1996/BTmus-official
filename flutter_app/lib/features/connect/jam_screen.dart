@@ -1,18 +1,18 @@
-// Btmus Connect Jam (4.2, Ahmed item 3): play the same song on two or
-// more connected phones, with a sync CHECKER and a drift FIXER.
-//
-// This screen is the Jam surface: start/stop, a live checker list (one
-// line per peer: in sync, or how many ms ahead/behind), a one-tap
-// "Check & fix" action, and an honest note that the fixer is an ordinary
-// seek on the peer — nothing is faked, no measurement is invented.
+// BTmus Jam (4.3, Ahmed item 6): real party mode. Pick connected
+// phones, everyone plays the same song at the same moment through the
+// whole queue, with a sync checker showing real per-phone drift.
+// This screen is the full-page surface; the player options menu opens
+// the same flow as a sheet (jam_options_sheet.dart).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../../app/theme/btt_theme.dart';
+import '../../app/widgets/bt_controls_family.dart';
 import '../../app/widgets/bt_sea_widgets.dart';
 import 'connect_service.dart';
 import 'jam.dart';
+import 'jam_options_sheet.dart';
 
 class JamScreen extends StatefulWidget {
   const JamScreen({super.key, required this.service});
@@ -23,24 +23,91 @@ class JamScreen extends StatefulWidget {
 }
 
 class _JamScreenState extends State<JamScreen> {
-  bool _busy = false;
+  final Set<String> _picked = {};
+  bool _starting = false;
+  String? _error;
 
   ConnectService get service => widget.service;
 
-  Future<void> _runCheck({required bool fix}) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      if (fix) {
-        await service.jamCheckAndFix();
-      } else {
-        await service.jamCheck();
-      }
-    } catch (_) {
-      // Network hiccup: the checker reports what it has; nothing fake.
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  Future<void> _start() async {
+    if (_starting || _picked.isEmpty) return;
+    setState(() {
+      _starting = true;
+      _error = null;
+    });
+    final ok = await service.startJamWith(Set.of(_picked));
+    if (!mounted) return;
+    setState(() {
+      _starting = false;
+      if (!ok) _error = 'No phone could join. See the reason under each phone.';
+    });
+  }
+
+  Widget _row({
+    required int index,
+    required IconData icon,
+    required String label,
+    String? sub,
+    required VoidCallback? onTap,
+    bool active = false,
+  }) {
+    const specs = [
+      BtOilSpec.menuBlue,
+      BtOilSpec.menuRed,
+      BtOilSpec.menuBright,
+      BtOilSpec.menuDeep,
+      BtOilSpec.menuSoftRed,
+    ];
+    const ivory = Color(0xFFFAF9F5);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 9),
+      child: BtOilButton(
+        spec: specs[index % specs.length],
+        shape: BtOilShape.pill,
+        width: double.infinity,
+        height: sub == null ? 54 : 62,
+        semanticLabel: label,
+        active: active,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Icon(icon, color: ivory, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: ivory,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700)),
+                    if (sub != null)
+                      Text(sub,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: ivory.withValues(alpha: 0.8),
+                              fontSize: 11.5)),
+                  ],
+                ),
+              ),
+              Icon(
+                  active
+                      ? Icons.check_circle_rounded
+                      : Icons.chevron_right_rounded,
+                  color: ivory.withValues(alpha: 0.9),
+                  size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -51,166 +118,175 @@ class _JamScreenState extends State<JamScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const BtEyebrow('Connect · Jam'),
+        title: const BtEyebrow('BT Connect · Jam'),
         centerTitle: true,
       ),
       body: ListenableBuilder(
         listenable: service,
         builder: (context, _) {
           final peers = service.peers;
-          final check = service.lastJamCheck;
           return ListView(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 140),
             children: [
               Text('Jam', style: text.displayMedium),
               const SizedBox(height: BttSpacing.s8),
               Text(
-                'Play the same song on two or more connected phones, '
-                'kept together by a checker and a drift fixer. All over '
-                'your own Wi-Fi — nothing leaves your phones.',
+                'Play the same song on two or more phones at the same '
+                'moment, through the whole queue. Play, pause, seek '
+                'and next song on the host move everyone. A checker '
+                'measures real drift and corrects it. Same Wi-Fi '
+                'only — nothing leaves your phones.',
                 style: TextStyle(color: BttColors.gold, fontSize: 13.5),
               ),
               const SizedBox(height: BttSpacing.s24),
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: btGlassDecoration(radius: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            peers.isEmpty
-                                ? 'No connected phone yet. Open Btmus on the '
-                                    'other phone on the same Wi-Fi.'
-                                : '${peers.length} connected '
-                                    '${peers.length == 1 ? 'phone' : 'phones'}',
-                            style: TextStyle(
-                                color: BttColors.textPrimary, fontSize: 14.5),
-                          ),
-                        ),
-                        Switch(
-                          value: service.jamActive,
-                          activeThumbColor: BttColors.gold,
-                          onChanged: peers.isEmpty
-                              ? null
-                              : (on) {
-                                  if (on) {
-                                    unawaited(service.startJam());
-                                  } else {
-                                    service.stopJam();
-                                  }
-                                },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: BttSpacing.s8),
-                    Text(
-                      service.jamActive
-                          ? 'Jam is on: checking every 2 s and fixing drift automatically.'
-                          : 'Jam is off. Turn it on to sync this phone with the connected phones.',
-                      style: TextStyle(
-                          color: BttColors.textSecondary, fontSize: 12.5),
-                    ),
-                    const SizedBox(height: BttSpacing.s16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _busy || peers.isEmpty
-                                ? null
-                                : () => _runCheck(fix: false),
-                            icon: const Icon(Icons.sync_rounded, size: 18),
-                            label: const Text('Check'),
-                          ),
-                        ),
-                        const SizedBox(width: BttSpacing.s8),
-                        Expanded(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                                backgroundColor: BttColors.gold,
-                                foregroundColor: BttColors.bgObsidian),
-                            onPressed: _busy || peers.isEmpty
-                                ? null
-                                : () => _runCheck(fix: true),
-                            icon: const Icon(Icons.auto_fix_high_rounded,
-                                size: 18),
-                            label: const Text('Check & fix'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: BttSpacing.s24),
-              const BtEyebrow('Checker'),
-              const SizedBox(height: BttSpacing.s8),
-              if (check == null || check.samples.isEmpty)
+              if (service.jamGuest) ...[
+                const BtEyebrow('In Jam'),
+                const SizedBox(height: BttSpacing.s8),
                 Text(
-                  'No checker pass yet. Tap Check to compare this phone '
-                  'with every connected phone.',
+                  'In Jam with ${service.jamGuestHostName}. That phone '
+                  'controls play, pause, seek and next song here. '
+                  'Pausing here will be overridden — leave the Jam '
+                  'to take back control.',
                   style: TextStyle(
-                      color: BttColors.textMuted,
+                      color: BttColors.textSecondary,
                       fontSize: 13.5,
                       height: 1.45),
-                )
-              else ...[
-                Text(
-                  'Worst drift: ${check.worstDriftMs} ms · '
-                  '${check.inSyncCount} of ${check.samples.length} in sync'
-                  '${check.allInSync ? '' : ' · fixer will correct'}',
-                  style: TextStyle(color: BttColors.textSecondary, fontSize: 12.5),
                 ),
+                const SizedBox(height: BttSpacing.s16),
+                _row(
+                  index: 1,
+                  icon: Icons.exit_to_app_rounded,
+                  label: 'Leave Jam',
+                  sub: 'Pause here and stop following',
+                  onTap: service.stopJam,
+                ),
+              ] else if (service.jamHosting) ...[
+                const BtEyebrow('Jam is on · sync checker'),
                 const SizedBox(height: BttSpacing.s8),
-                for (final s in check.samples)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 11),
-                    decoration: btGlassDecoration(radius: 16, shadow: false),
-                    child: Row(
-                      children: [
-                        Icon(
-                          s.inSync
-                              ? Icons.check_circle_rounded
-                              : Icons.error_outline_rounded,
-                          size: 18,
-                          color: s.inSync
-                              ? BttColors.success
-                              : BttColors.gold,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            jamDriftLabel(s),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color: BttColors.textPrimary, fontSize: 13.5),
-                          ),
-                        ),
-                        Text('${s.driftMs} ms',
-                            style: TextStyle(
-                                color: BttColors.textMuted,
-                                fontSize: 12,
-                                fontFamily: 'monospace')),
-                      ],
-                    ),
+                for (var i = 0; i < service.jamPeers.length; i++) ...[
+                  _row(
+                    index: i,
+                    icon: service.jamPeers[i].isJoined
+                        ? Icons.waves_rounded
+                        : Icons.phone_android_rounded,
+                    label: service.jamPeers[i].name,
+                    sub: service.jamPeers[i].label,
+                    active: service.jamPeers[i].isJoined &&
+                        service.jamPeers[i].driftMs != null &&
+                        service.jamPeers[i].driftMs!.abs() <= jamInSyncMs,
+                    onTap: service.jamPeers[i].phase ==
+                            JamPeerPhase.needsNextFile
+                        ? () => unawaited(
+                            service.jamSendNextTo(service.jamPeers[i].peerId))
+                        : null,
                   ),
+                  if (service.jamPeers[i].phase ==
+                      JamPeerPhase.needsNextFile)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 9),
+                      child: Text(
+                        'Tap ${service.jamPeers[i].name} to send the next song now.',
+                        style: TextStyle(
+                            color: BttColors.textSecondary, fontSize: 12),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: BttSpacing.s8),
+                _row(
+                  index: 1,
+                  icon: Icons.exit_to_app_rounded,
+                  label: 'Exit Jam',
+                  sub: 'Pause the other phones, keep playing here',
+                  onTap: service.stopJam,
+                ),
+              ] else ...[
+                const BtEyebrow('Pick phones to join'),
+                const SizedBox(height: BttSpacing.s8),
+                if (peers.isEmpty)
+                  Text(
+                    service.configured
+                        ? 'No connected phone yet. Open BTmus on the '
+                            'other phone on the same Wi-Fi, with the '
+                            'same Connect ID.'
+                        : 'Set up BT Connect first: create your ID '
+                            'here and enter the same ID on the other '
+                            'phone.',
+                    style: TextStyle(
+                        color: BttColors.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.45),
+                  )
+                else ...[
+                  for (var i = 0; i < peers.length; i++)
+                    _row(
+                      index: i,
+                      icon: Icons.phone_android_rounded,
+                      label: peers[i].name,
+                      sub: !peers[i].caps.contains(connectCapJam)
+                          ? 'Update BTmus there to 4.3 to Jam'
+                          : _picked.contains(peers[i].deviceId)
+                              ? 'Will join'
+                              : 'Tap to include',
+                      active: _picked.contains(peers[i].deviceId),
+                      onTap: !peers[i].caps.contains(connectCapJam) ||
+                              _starting
+                          ? null
+                          : () => setState(() {
+                                if (!_picked.remove(peers[i].deviceId)) {
+                                  _picked.add(peers[i].deviceId);
+                                }
+                              }),
+                    ),
+                  const SizedBox(height: BttSpacing.s8),
+                  _row(
+                    index: 0,
+                    icon: Icons.play_arrow_rounded,
+                    label: _starting ? 'Starting Jam' : 'Start Jam',
+                    sub: _picked.isEmpty
+                        ? 'Play a song here, pick at least one phone'
+                        : 'Everyone starts this song together',
+                    onTap: _picked.isEmpty || _starting
+                        ? null
+                        : () => unawaited(_start()),
+                  ),
+                  for (final p in service.jamPeers)
+                    if (p.phase == JamPeerPhase.notJoined)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(p.label,
+                            style: TextStyle(
+                                color: BttColors.gold, fontSize: 12.5)),
+                      ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(_error!,
+                          style: TextStyle(
+                              color: BttColors.gold, fontSize: 12.5)),
+                    ),
+                ],
+                const SizedBox(height: BttSpacing.s16),
+                Text(
+                  'A phone that does not have the song receives it '
+                  'first — accept the transfer there. Drift is the '
+                  'real measured difference between the phones; '
+                  'correction is an ordinary seek on the drifting '
+                  'phone. Nothing is invented.',
+                  style: TextStyle(
+                      color: BttColors.textMuted,
+                      fontSize: 12.5,
+                      height: 1.45),
+                ),
+                const SizedBox(height: BttSpacing.s16),
+                _row(
+                  index: 2,
+                  icon: Icons.cast_connected_rounded,
+                  label: 'BT Connect',
+                  sub: 'Play this song on one phone instead',
+                  onTap: () =>
+                      unawaited(showBtConnectSendSheet(context, service)),
+                ),
               ],
-              const SizedBox(height: BttSpacing.s16),
-              Text(
-                'The fixer is an ordinary seek on the other phone toward '
-                'this phone\'s position. Drift is the difference between '
-                'the two reported positions minus half the measured '
-                'round-trip. Nothing is invented.',
-                style: TextStyle(
-                    color: BttColors.textMuted,
-                    fontSize: 12.5,
-                    height: 1.45),
-              ),
             ],
           );
         },

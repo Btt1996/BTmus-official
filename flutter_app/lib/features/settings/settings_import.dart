@@ -13,7 +13,10 @@
 //          playbackVolume (0–1)
 //   enum   scanProvider, fontScope, themeVariant, remixMode, eqPreset
 //   string userName, customFontFile, connectDeviceName
-//   list   customCoverSources, youtubeProviders
+//   list   customCoverSources, youtubeProviders,
+//          youtubeClientProfiles (built-in YouTube extractor client
+//          facts: name/id/version/user agent/device/OS, strictly
+//          validated — a YouTube client change is fixable by zip)
 //   icon   appIcon (an appIconOptions id, or "default")
 // Deliberately NOT importable: secrets (Telegram/bot-link tokens, key
 // history), identity (Connect permanent ID, device id — importing
@@ -32,6 +35,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../connect/connect_identity.dart';
 import '../connect/connect_store.dart';
+import '../import_center/youtube/youtube_client_profiles.dart';
 import 'app_icon_service.dart';
 
 class SettingsImportReport {
@@ -164,6 +168,20 @@ class SettingsImport {
       } else if (k == 'customCoverSources' && v is List) {
         await prefs.setString('btmu_custom_cover_sources_v1', jsonEncode(v));
         applied.add(k);
+      } else if (k == 'youtubeClientProfiles') {
+        // Built-in YouTube extractor profiles, tried in list order.
+        // Strict validation lives with the profiles themselves:
+        // bounded strings/count, known keys only, no secrets. A
+        // broken list is rejected whole — the previous profiles
+        // (or built-in defaults) stay in force.
+        try {
+          final profiles = YoutubeClientProfiles.parseOverride(v);
+          await prefs.setString(YoutubeClientProfiles.settingsPrefsKey,
+              YoutubeClientProfiles.encode(profiles));
+          applied.add(k);
+        } on FormatException catch (e) {
+          rejected.add('$k (${e.message})');
+        }
       } else if (k == 'youtubeProviders' && v is List) {
         // [{name, endpoint}] — endpoints must be http(s) URLs; the
         // YouTube screen tries them in order. Cap the list.

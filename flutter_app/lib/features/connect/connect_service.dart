@@ -26,6 +26,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../app/perf/resource_mode.dart';
 import '../../core/services/btt_audio_handler.dart';
 import '../../data/models/audio_settings.dart';
 import '../../data/models/track.dart';
@@ -97,6 +98,9 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
   String? get status => _status;
   String get deviceName => _deviceName;
   List<ConnectPeer> get peers => _node?.peers ?? const [];
+
+  /// Playing track, for sending its file to a BTshare (item 9).
+  Track? get currentTrackForShare => _handler.currentTrack;
   ConnectPeer? peer(String deviceId) => _node?.peer(deviceId);
 
   bool sendCommand(String peerDeviceId, ConnectCommand command) =>
@@ -243,7 +247,7 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
       platform: Platform.isIOS ? 'iOS' : 'Android',
       stateProvider: _localState,
       onCommand: _execute,
-      extension: engine,
+      extension: _JamExtension(engine, this),
     );
     _node = node;
     _nodeSub = node.changes.listen((_) => notifyListeners());
@@ -280,14 +284,22 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
       _handler.currentTrackStream.listen((_) => _stateMaybeChanged()),
       _handler.settingsStream.listen((_) => _stateMaybeChanged()),
     ]);
-    // State on change (above) + every ~2 s while playing; the controller
-    // extrapolates between updates.
+    // State on change (above) + every ~2 s while playing (4 s in
+    // Minimal experience, item 12 — skip alternate ticks so toggling
+    // applies immediately); the controller extrapolates between updates.
+    var stateTicks = 0;
     _stateTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      stateTicks++;
+      if (BtResourceMode.low.value && stateTicks.isOdd) return;
       if (_handler.playbackState.value.playing) _node?.broadcastState();
     });
     // A quiet re-browse while unconnected: covers the iOS prompt having
     // denied the first browse, router/IP changes and stale records.
+    // Minimal: every other tick (50 s).
+    var rebrowseTicks = 0;
     _rebrowseTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+      rebrowseTicks++;
+      if (BtResourceMode.low.value && rebrowseTicks.isOdd) return;
       if (_node != null && peers.isEmpty) unawaited(_restartDiscovery());
     });
   }
@@ -511,7 +523,7 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
         if (command.seekMs != null && command.seekMs! > 0) {
           await _handler.seek(Duration(milliseconds: command.seekMs!));
         }
-        jamActive = true;
+        _legacyJamActive = true;
         notifyListeners();
       default:
         return false;
@@ -539,133 +551,1068 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  // ── Jam (4.2, item 3): sync checker + drift fixer ─────────────────────
+  // ── Jam (4.3, Ahmed item 6): real party mode ─────────────────────────
+  //
+  // Host: pick connected phones → each is clock-measured, invited, and
+  // (if it lacks the song) sent the file through the existing Connect
+  // transfer — the receiving phone still taps accept, that consent
+  // boundary is not bypassed — then everyone plays the same song at a
+  // shared scheduled instant. The host never interrupts its own
+  // playback: guests seek to where the host WILL be at the start
+  // instant. A 500 ms poller classifies host play/pause/seek/track
+  // changes (jamClassifyHostChange) and broadcasts them; a 2 s checker
+  // measures real drift per guest and seeks only past the hysteresis
+  // thresholds in jam.dart. Jam is not tied to one song: queue advance
+  // broadcasts the next track (prefetch attempted during the current
+  // song), and the session lives until the host exits or a guest
+  // leaves. Pause propagates and pauses everyone; it does not end the
+  // session — pressing play resumes all phones together.
+  //
+  // Exit semantics (chosen, documented): host exits → guests are told
+  // to pause, host keeps playing. Guest leaves → that guest pauses
+  // itself and stops obeying; the rest keep jamming. Host disconnects
+  // → guest keeps playing the current song to its end and Jam is over
+  // there (no fake "still in sync").
+  //
+  // Guest: obeys jam.control whatever screen is showing. Local pause
+  // while in a Jam is overridden by the next checker pass (the host
+  // re-sends play) — leaving is the way out, and the UI says so.
+  //
+  // Scope, honestly: same Wi-Fi only. Connect discovery is local
+  // (Bonjour/NSD); there is no server and Jam does not cross the
+  // internet in this build.
 
-  /// The last checker pass, or null before the first one.
+  JamRole _jamRole = JamRole.none;
+  String? _jamSessionId;
+  final Map<String, JamPeerStatus> _jamPeers = {};
+  final Map<String, JamClockEstimate> _jamClocks = {};
+  final Map<String, int> _jamLastFixAtMs = {};
+  final Set<String> _jamAcceptedTransfer = {};
+  final Set<String> _jamEnsuring = {};
+  Timer? _jamTimer; // checker
+  Timer? _jamPollTimer; // host event poller
+  JamHostSnapshot? _jamLastSnapshot;
+  bool _jamStarting = false;
+
+  // Guest side.
+  String? _jamGuestHostId;
+  String _jamGuestHostName = '';
+  int _jamGuestOffsetMs = 0; // guestClock − hostClock, from join timing
+  Timer? _jamGuestTimer;
+  bool _legacyJamActive = false;
+
+  JamRole get jamRole => _jamRole;
+  bool get jamActive => _jamRole != JamRole.none || _legacyJamActive;
+  bool get jamHosting => _jamRole == JamRole.host;
+  bool get jamGuest => _jamRole == JamRole.guest;
+  String get jamGuestHostName => _jamGuestHostName;
+  List<JamPeerStatus> get jamPeers => List.unmodifiable(_jamPeers.values);
+
+  /// Kept for the old checker UI contract; the 4.3 screen reads
+  /// [jamPeers] (per-phone drift) instead.
   JamCheckResult? lastJamCheck;
   DateTime? _lastJamCheckAt;
-
-  /// True once this phone is in a Jam session (leader or joined peer).
-  bool jamActive = false;
-
-  /// Start a Jam session: this phone becomes the leader. It broadcasts
-  /// the current track + position (jamStart) so connected phones play
-  /// the SAME song together, then every 2 s the leader checks drift and
-  /// fixes it automatically until [stopJam].
-  Future<void> startJam() async {
-    if (_node == null) return;
-    jamActive = true;
-    final track = _handler.currentTrack;
-    if (track != null) {
-      final pos = _localState().positionMs;
-      for (final peer in _node!.peers) {
-        _node!.sendCommand(
-          peer.deviceId,
-          ConnectCommand(
-            'jamStart',
-            cmdId: 'jamstart-${DateTime.now().microsecondsSinceEpoch}',
-            trackId: track.id,
-            title: track.title,
-            seekMs: pos,
-          ),
-        );
-      }
-    }
-    _jamTimer?.cancel();
-    _jamTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (jamActive) unawaited(jamCheckAndFix());
-    });
-    await jamCheckAndFix();
-    notifyListeners();
-  }
-
-  /// Leave the Jam session; the auto-fix timer stops.
-  void stopJam() {
-    jamActive = false;
-    _jamTimer?.cancel();
-    _jamTimer = null;
-    notifyListeners();
-  }
-
-  Timer? _jamTimer;
-
-  /// One checker pass over every connected peer:
-  ///  1. ask each peer to report its state (jamSync command);
-  ///  2. let the state updates arrive (a short wait proportional to a
-  ///     normal LAN round-trip);
-  ///  3. compare the peer's extrapolated position with ours (minus half
-  ///     the measured round-trip) and record a [JamDriftSample].
-  Future<JamCheckResult> jamCheck() async {
-    final node = _node;
-    final leader = _localState();
-    if (node == null) {
-      return JamCheckResult(
-          leaderPositionMs: leader.positionMs, samples: const []);
-    }
-    final started = DateTime.now();
-    for (final peer in node.peers) {
-      node.sendCommand(
-        peer.deviceId,
-        ConnectCommand('jamSync', cmdId: 'jam-${DateTime.now().microsecondsSinceEpoch}'),
-      );
-    }
-    // Wait ~250 ms for the peers' `state` messages to land. On a LAN this
-    // is several round-trips; the actual RTT is measured after.
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    final elapsed = DateTime.now().difference(started).inMilliseconds;
-    final selfNow = _localState().positionMs;
-    final samples = <JamDriftSample>[];
-    for (final peer in node.peers) {
-      final s = peer.state;
-      if (s == null) continue;
-      // peer.positionNowMs extrapolates using the local receipt clock.
-      final peerPos = peer.positionNowMs;
-      samples.add(JamDriftSample(
-        peerId: peer.deviceId,
-        label: peer.name,
-        peerPositionMs: peerPos,
-        leaderPositionMs: selfNow,
-        rttMs: elapsed,
-      ));
-    }
-    final result = JamCheckResult(
-      leaderPositionMs: selfNow,
-      samples: samples,
-      atMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    lastJamCheck = result;
-    _lastJamCheckAt = DateTime.now();
-    notifyListeners();
-    return result;
-  }
-
-  /// Runs the checker and, for peers drifting past [jamFixThresholdMs],
-  /// sends a [jamFix] seek to the leader's position + hop lead.
-  Future<JamCheckResult> jamCheckAndFix() async {
-    final check = await jamCheck();
-    final plan = planJamFix(check);
-    if (!plan.isEmpty) {
-      final node = _node;
-      if (node != null) {
-        for (final entry in plan.targets.entries) {
-          node.sendCommand(
-            entry.key,
-            ConnectCommand(
-              'jamFix',
-              cmdId: 'fix-${DateTime.now().microsecondsSinceEpoch}',
-              seekMs: entry.value,
-            ),
-          );
-        }
-      }
-    }
-    return check;
-  }
-
-  /// Exposed for the UI: ms since the last checker pass.
   int? get jamAgeMs => _lastJamCheckAt == null
       ? null
       : DateTime.now().difference(_lastJamCheckAt!).inMilliseconds;
+
+  JamTrackRef _refOf(Track t) => JamTrackRef(
+        title: t.title,
+        artist: t.artist,
+        sha256: t.sha256,
+        durationMs: t.durationSeconds * 1000,
+      );
+
+  JamTrackRef? get _jamCurrentRef {
+    final t = _handler.currentTrack;
+    return t == null ? null : _refOf(t);
+  }
+
+  JamTrackRef? get _jamNextRef {
+    final queue = _handler.currentTracks;
+    final index = _handler.playbackState.value.queueIndex ?? -1;
+    return jamNextTrackRef(
+      [for (final t in queue) _refOf(t)],
+      index,
+      repeatAll: _handler.repeatMode == AudioServiceRepeatMode.all ||
+          _handler.repeatMode == AudioServiceRepeatMode.group,
+      shuffle: _handler.isShuffleEnabled,
+    );
+  }
+
+  void _setJamPeer(JamPeerStatus status) {
+    _jamPeers[status.peerId] = status;
+    notifyListeners();
+  }
+
+  /// Start hosting a Jam with [peerIds]. Phones that cannot join are
+  /// reported per-phone in [jamPeers] with the real reason; the Jam
+  /// runs with whoever joined. Returns true if at least one joined.
+  Future<bool> startJamWith(Set<String> peerIds) async {
+    final node = _node;
+    if (node == null || _jamStarting || peerIds.isEmpty) return false;
+    if (_jamRole == JamRole.guest) return false;
+    final track = _handler.currentTrack;
+    if (track == null) return false;
+    _jamStarting = true;
+    _jamRole = JamRole.host;
+    _jamSessionId =
+        'jam-${DateTime.now().microsecondsSinceEpoch}-${_random.nextInt(1 << 30)}';
+    _jamPeers.clear();
+    _jamClocks.clear();
+    _jamLastFixAtMs.clear();
+    _jamAcceptedTransfer.clear();
+    notifyListeners();
+    try {
+      // Invite everyone in parallel; each phone's outcome is its own.
+      await Future.wait([
+        for (final peerId in peerIds) _jamInvite(peerId),
+      ]);
+      final joined = _jamPeers.values.where((p) => p.isJoined).length;
+      if (joined == 0) {
+        _jamRole = JamRole.none;
+        _jamSessionId = null;
+        notifyListeners();
+        return false;
+      }
+      _jamLastSnapshot = _jamSnapshot();
+      // Minimal experience (item 12): host poll 500 ms -> 1 s and
+      // drift check 2 s -> 4 s by skipping alternate ticks, so
+      // toggling mid-Jam applies at once. See BtResourceMode
+      // interval getters for the stated numbers.
+      _jamPollTimer?.cancel();
+      var jamPollTicks = 0;
+      _jamPollTimer =
+          Timer.periodic(const Duration(milliseconds: 500), (_) {
+        jamPollTicks++;
+        if (BtResourceMode.low.value && jamPollTicks.isOdd) return;
+        _jamPollHost();
+      });
+      _jamTimer?.cancel();
+      var jamCheckTicks = 0;
+      _jamTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        jamCheckTicks++;
+        if (BtResourceMode.low.value && jamCheckTicks.isOdd) return;
+        unawaited(_jamCheckAll());
+      });
+      unawaited(_jamCheckAll());
+      // Prefetch the next song where it is missing (only auto-sends to
+      // a phone that already accepted a transfer this Jam; otherwise
+      // the UI offers the send so no consent dialog ambushes anyone
+      // mid-song).
+      unawaited(_jamPrefetchNext());
+      notifyListeners();
+      return true;
+    } finally {
+      _jamStarting = false;
+    }
+  }
+
+  Future<void> _jamInvite(String peerId) async {
+    final node = _node;
+    final peer = node?.peer(peerId);
+    if (node == null || peer == null) {
+      _setJamPeer(JamPeerStatus(
+          peerId: peerId,
+          name: 'Phone',
+          phase: JamPeerPhase.notJoined,
+          reason: 'not connected'));
+      return;
+    }
+    final name = peer.name;
+    void fail(String reason) => _setJamPeer(JamPeerStatus(
+        peerId: peerId,
+        name: name,
+        phase: JamPeerPhase.notJoined,
+        reason: reason));
+    if (!peer.caps.contains(connectCapJam)) {
+      // 4.2 or older: it would silently ignore jam.* — say so instead
+      // of pretending. Remote control still works on that phone.
+      fail('update BTmus on $name to 4.3 to Jam');
+      return;
+    }
+    _setJamPeer(JamPeerStatus(
+        peerId: peerId, name: name, phase: JamPeerPhase.checkingClock));
+    final clockOk = await _jamMeasureClock(peerId, samples: 3);
+    if (!clockOk) {
+      fail('could not measure its clock — keep BTmus open there');
+      return;
+    }
+    _setJamPeer(JamPeerStatus(
+        peerId: peerId, name: name, phase: JamPeerPhase.joining));
+    var result = await _jamSendJoin(peerId);
+    if (result == 'missing') {
+      // Transfer first, then join. The other phone taps accept.
+      final track = _handler.currentTrack;
+      if (track == null) {
+        fail('nothing playing here');
+        return;
+      }
+      _setJamPeer(JamPeerStatus(
+          peerId: peerId, name: name, phase: JamPeerPhase.transferring));
+      final outcome = await pushTrack(peerId, track.id);
+      if (!outcome.ok) {
+        fail(outcome.message.isEmpty
+            ? 'transfer ${outcome.code}'
+            : outcome.message);
+        return;
+      }
+      _jamAcceptedTransfer.add(peerId);
+      _setJamPeer(JamPeerStatus(
+          peerId: peerId, name: name, phase: JamPeerPhase.joining));
+      result = await _jamSendJoin(peerId);
+    }
+    if (result == 'ok') {
+      _setJamPeer(JamPeerStatus(
+          peerId: peerId, name: name, phase: JamPeerPhase.joined));
+    } else {
+      fail(result);
+    }
+  }
+
+  /// Sends jam.join with a fresh scheduled start. Returns 'ok',
+  /// 'missing', or a human error string.
+  Future<String> _jamSendJoin(String peerId) async {
+    final node = _node;
+    final sessionId = _jamSessionId;
+    final ref = _jamCurrentRef;
+    if (node == null || sessionId == null || ref == null) {
+      return 'Jam is not running';
+    }
+    final state = _localState();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final startAt = nowMs + jamScheduleLeadMs;
+    final positionAtStart =
+        state.positionMs + (state.playing ? jamScheduleLeadMs : 0);
+    try {
+      final m = await node.request(
+        peerId,
+        'jam.join',
+        JamJoinRequest(
+          sessionId: sessionId,
+          hostName: _deviceName,
+          track: ref,
+          nextTrack: _jamNextRef,
+          positionMs: positionAtStart,
+          startAtHostMs: startAt,
+          playing: state.playing,
+        ).toJson(),
+        timeout: const Duration(seconds: 10),
+      );
+      if (m.body['ok'] == true) return 'ok';
+      final code = m.body['code'];
+      if (code == 'missing') return 'missing';
+      final message = m.body['message'];
+      return message is String && message.isNotEmpty
+          ? message
+          : 'that phone refused the Jam (${code ?? 'error'})';
+    } on TimeoutException {
+      return 'that phone did not answer — keep BTmus open there';
+    } catch (_) {
+      return 'that phone is not reachable on this Wi-Fi';
+    }
+  }
+
+  /// NTP-style clock measurement. Returns false if no usable sample.
+  Future<bool> _jamMeasureClock(String peerId, {int samples = 1}) async {
+    final node = _node;
+    if (node == null) return false;
+    final estimate = _jamClocks.putIfAbsent(peerId, JamClockEstimate.new);
+    var got = false;
+    for (var i = 0; i < samples; i++) {
+      final t0 = DateTime.now().millisecondsSinceEpoch;
+      try {
+        final m = await node.request(
+          peerId,
+          'jam.clock',
+          {'t0': t0},
+          timeout: const Duration(seconds: 3),
+        );
+        final t3 = DateTime.now().millisecondsSinceEpoch;
+        final t1 = m.body['t1'];
+        final t2 = m.body['t2'];
+        if (t1 is num && t2 is num) {
+          final sample = jamClockSample(
+              t0: t0, t1: t1.toInt(), t2: t2.toInt(), t3: t3);
+          if (sample != null) {
+            estimate.add(sample);
+            got = true;
+          }
+        }
+      } catch (_) {
+        // One lost ping is not fatal; the checker retries every cycle.
+      }
+    }
+    return got || estimate.hasSample;
+  }
+
+  JamHostSnapshot _jamSnapshot() {
+    final state = _localState();
+    return JamHostSnapshot(
+      trackKey: _jamCurrentRef?.key ?? '',
+      playing: state.playing,
+      positionMs: state.positionMs,
+      atMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  /// Host poller: classify what Ahmed just did and broadcast it.
+  void _jamPollHost() {
+    if (_jamRole != JamRole.host) return;
+    final now = _jamSnapshot();
+    final prev = _jamLastSnapshot;
+    _jamLastSnapshot = now;
+    if (prev == null) return;
+    final event = jamClassifyHostChange(prev, now);
+    if (event == JamHostEvent.none) return;
+    final sessionId = _jamSessionId;
+    if (sessionId == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final JamControl control;
+    switch (event) {
+      case JamHostEvent.pause:
+        control = JamControl(
+            sessionId: sessionId, action: 'pause', positionMs: now.positionMs);
+      case JamHostEvent.play:
+        control = JamControl(
+          sessionId: sessionId,
+          action: 'play',
+          positionMs: now.positionMs + 900,
+          startAtHostMs: nowMs + 900,
+          track: _jamCurrentRef,
+          nextTrack: _jamNextRef,
+        );
+      case JamHostEvent.seek:
+        control = JamControl(
+          sessionId: sessionId,
+          action: 'seek',
+          positionMs: now.positionMs + (now.playing ? 700 : 0),
+          startAtHostMs: nowMs + 700,
+          track: _jamCurrentRef,
+          nextTrack: _jamNextRef,
+        );
+      case JamHostEvent.trackChange:
+        control = JamControl(
+          sessionId: sessionId,
+          action: 'track',
+          positionMs: now.positionMs + (now.playing ? 900 : 0),
+          startAtHostMs: nowMs + 900,
+          track: _jamCurrentRef,
+          nextTrack: _jamNextRef,
+        );
+        // New song: yesterday's drift numbers are meaningless, and the
+        // next-next song may need prefetching.
+        for (final p in _jamPeers.values.toList()) {
+          if (p.isJoined) {
+            _jamPeers[p.peerId] =
+                p.copyWith(phase: JamPeerPhase.joined, clearDrift: true);
+          }
+        }
+        unawaited(_jamPrefetchNext());
+      case JamHostEvent.none:
+        return;
+    }
+    _jamBroadcast(control);
+    notifyListeners();
+  }
+
+  void _jamBroadcast(JamControl control) {
+    final node = _node;
+    if (node == null) return;
+    for (final p in _jamPeers.values) {
+      if (p.isJoined) node.sendTo(p.peerId, 'jam.control', control.toJson());
+    }
+  }
+
+  /// Checker: measure every joined guest's real drift, correct past
+  /// the hysteresis thresholds, re-assert play/pause/track if a guest
+  /// diverged (local pause, missed broadcast, early queue advance).
+  Future<void> _jamCheckAll() async {
+    final node = _node;
+    final sessionId = _jamSessionId;
+    if (node == null || sessionId == null || _jamRole != JamRole.host) return;
+    final host = _localState();
+    final hostRef = _jamCurrentRef;
+    final samples = <JamDriftSample>[];
+    for (final status in _jamPeers.values.toList()) {
+      if (!status.isJoined) continue;
+      final peerId = status.peerId;
+      unawaited(_jamMeasureClock(peerId));
+      try {
+        final m = await node.request(
+          peerId,
+          'jam.position',
+          {'sessionId': sessionId},
+          timeout: const Duration(seconds: 3),
+        );
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final estimate = _jamClocks[peerId];
+        final offset = estimate?.offsetMs(nowMs);
+        final rtt = estimate?.rttMs(nowMs) ?? 0;
+        final peerPos = m.body['positionMs'];
+        final peerAt = m.body['atMs'];
+        final peerPlaying = m.body['playing'] == true;
+        final peerTitle = m.body['title'];
+        if (offset == null || peerPos is! num || peerAt is! num) continue;
+        final hostNow = _localState();
+        final drift = jamDriftMs(
+          peerPositionMs: peerPos.toInt(),
+          peerAtMs: peerAt.toInt(),
+          offsetMs: offset,
+          hostNowMs: nowMs,
+          hostPositionMs: hostNow.positionMs,
+          playing: peerPlaying,
+          durationMs: hostNow.durationMs,
+        );
+        samples.add(JamDriftSample(
+          peerId: peerId,
+          label: status.name,
+          peerPositionMs: hostNow.positionMs + drift,
+          leaderPositionMs: hostNow.positionMs,
+          rttMs: rtt,
+        ));
+        // Diverged state beats drift maths: wrong song or wrong
+        // play/pause gets a full control, not a seek.
+        final wrongTrack = hostRef != null &&
+            peerTitle is String &&
+            peerTitle.isNotEmpty &&
+            peerTitle.trim().toLowerCase() !=
+                hostRef.title.trim().toLowerCase();
+        if (wrongTrack || peerPlaying != hostNow.playing) {
+          _jamSendCatchUp(peerId);
+          if (wrongTrack) unawaited(_jamEnsureCurrent(peerId));
+          _setJamPeer(status.copyWith(
+              phase: JamPeerPhase.catchingUp,
+              driftMs: drift,
+              rttMs: rtt,
+              reason: wrongTrack ? 'wrong song' : 'play state differed'));
+          continue;
+        }
+        final decision = jamCorrectionDecision(
+          driftMs: drift,
+          hostPositionMs: hostNow.positionMs,
+          rttMs: rtt,
+          msSinceLastFix: nowMs - (_jamLastFixAtMs[peerId] ?? 0),
+          playing: hostNow.playing,
+        );
+        if (decision.action == JamCorrection.seek) {
+          _jamLastFixAtMs[peerId] = nowMs;
+          node.sendTo(
+            peerId,
+            'jam.control',
+            JamControl(
+              sessionId: sessionId,
+              action: 'seek',
+              positionMs: decision.targetMs + 500,
+              startAtHostMs: nowMs + 500,
+              track: hostRef,
+              nextTrack: _jamNextRef,
+            ).toJson(),
+          );
+        }
+        _setJamPeer(status.copyWith(
+          phase: status.phase == JamPeerPhase.needsNextFile
+              ? JamPeerPhase.needsNextFile
+              : JamPeerPhase.joined,
+          driftMs: drift,
+          rttMs: rtt,
+          reason: '',
+        ));
+      } catch (_) {
+        // Silence this cycle: keep the last honest numbers, the
+        // disconnect path marks it if the socket actually died.
+      }
+    }
+    lastJamCheck = JamCheckResult(
+      leaderPositionMs: host.positionMs,
+      samples: samples,
+      atMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    _lastJamCheckAt = DateTime.now();
+    notifyListeners();
+  }
+
+  /// Full re-sync for one guest (wrong song / play state / just got
+  /// the file): scheduled start at where the host will be.
+  void _jamSendCatchUp(String peerId) {
+    final node = _node;
+    final sessionId = _jamSessionId;
+    final ref = _jamCurrentRef;
+    if (node == null || sessionId == null || ref == null) return;
+    final state = _localState();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    node.sendTo(
+      peerId,
+      'jam.control',
+      JamControl(
+        sessionId: sessionId,
+        action: state.playing ? 'track' : 'pause',
+        positionMs: state.positionMs + (state.playing ? 900 : 0),
+        startAtHostMs: nowMs + 900,
+        track: ref,
+        nextTrack: _jamNextRef,
+      ).toJson(),
+    );
+  }
+
+  /// If a joined phone is on the wrong song because it lacks the
+  /// current file (prefetch missed / transfer declined earlier), send
+  /// it now — consent dialog on that phone — then re-sync it. Guarded
+  /// so the 2 s checker cannot stack transfers. The Jam continues on
+  /// the other phones meanwhile; this one shows catching-up.
+  Future<void> _jamEnsureCurrent(String peerId) async {
+    final node = _node;
+    final ref = _jamCurrentRef;
+    final track = _handler.currentTrack;
+    if (node == null || ref == null || track == null) return;
+    if (!_jamEnsuring.add(peerId)) return;
+    try {
+      final m = await node.request(
+        peerId,
+        'jam.has',
+        {'track': ref.toJson()},
+        timeout: const Duration(seconds: 5),
+      );
+      if (m.body['has'] == true) return;
+      final status = _jamPeers[peerId];
+      if (status != null) {
+        _setJamPeer(status.copyWith(
+            phase: JamPeerPhase.catchingUp,
+            reason: 'receiving this song'));
+      }
+      final outcome = await pushTrack(peerId, track.id);
+      if (outcome.ok) {
+        _jamAcceptedTransfer.add(peerId);
+        _jamSendCatchUp(peerId);
+      } else if (status != null) {
+        _setJamPeer(status.copyWith(
+            phase: JamPeerPhase.catchingUp,
+            reason: outcome.message.isEmpty
+                ? 'transfer ${outcome.code}'
+                : outcome.message));
+      }
+    } catch (_) {
+      // Checker retries next cycle; status already shows catching-up.
+    } finally {
+      _jamEnsuring.remove(peerId);
+    }
+  }
+
+  /// During the current song, make sure joined phones have the next
+  /// one. Auto-sends only to a phone that already accepted a transfer
+  /// this Jam; others are flagged needsNextFile for a manual send, so
+  /// no accept dialog ambushes anyone mid-song. At the track change
+  /// itself, a still-missing phone is flagged catchingUp and the file
+  /// is sent then (consent dialog on that phone), after which it
+  /// re-syncs — the Jam continues on the rest meanwhile.
+  Future<void> _jamPrefetchNext() async {
+    final node = _node;
+    if (node == null || _jamRole != JamRole.host) return;
+    final next = _jamNextRef;
+    if (next == null) return;
+    final nextTrack = _handler.currentTracks
+        .where((t) => _refOf(t).key == next.key)
+        .firstOrNull;
+    for (final status in _jamPeers.values.toList()) {
+      if (!status.isJoined) continue;
+      final peerId = status.peerId;
+      bool? has;
+      try {
+        final m = await node.request(
+          peerId,
+          'jam.has',
+          {'track': next.toJson()},
+          timeout: const Duration(seconds: 5),
+        );
+        has = m.body['has'] == true;
+      } catch (_) {
+        has = null;
+      }
+      if (has == null || has) continue;
+      if (_jamAcceptedTransfer.contains(peerId) && nextTrack != null) {
+        final outcome = await pushTrack(peerId, nextTrack.id);
+        if (!outcome.ok) {
+          _setJamPeer(status.copyWith(
+              phase: JamPeerPhase.needsNextFile, reason: outcome.message));
+        }
+      } else {
+        _setJamPeer(status.copyWith(phase: JamPeerPhase.needsNextFile));
+      }
+    }
+  }
+
+  /// Manual "send next song" for a needsNextFile phone (UI button).
+  Future<void> jamSendNextTo(String peerId) async {
+    final next = _jamNextRef;
+    final status = _jamPeers[peerId];
+    if (next == null || status == null) return;
+    final nextTrack = _handler.currentTracks
+        .where((t) => _refOf(t).key == next.key)
+        .firstOrNull;
+    if (nextTrack == null) return;
+    _setJamPeer(status.copyWith(phase: JamPeerPhase.transferring));
+    final outcome = await pushTrack(peerId, nextTrack.id);
+    if (outcome.ok) {
+      _jamAcceptedTransfer.add(peerId);
+      _setJamPeer(status.copyWith(phase: JamPeerPhase.joined, reason: ''));
+    } else {
+      _setJamPeer(status.copyWith(
+          phase: JamPeerPhase.needsNextFile, reason: outcome.message));
+    }
+  }
+
+  /// Host exit: guests pause, host keeps playing. Guest leave: this
+  /// phone pauses and stops obeying. Either way the role clears.
+  void stopJam() {
+    final node = _node;
+    final sessionId = _jamSessionId;
+    if (_jamRole == JamRole.host && node != null && sessionId != null) {
+      for (final p in _jamPeers.values) {
+        if (p.isJoined) {
+          node.sendTo(p.peerId, 'jam.leave', {'sessionId': sessionId});
+        }
+      }
+    } else if (_jamRole == JamRole.guest &&
+        node != null &&
+        sessionId != null &&
+        _jamGuestHostId != null) {
+      node.sendTo(_jamGuestHostId!, 'jam.leave', {'sessionId': sessionId});
+      unawaited(_handler.pause());
+    }
+    _jamTimer?.cancel();
+    _jamPollTimer?.cancel();
+    _jamGuestTimer?.cancel();
+    _jamRole = JamRole.none;
+    _jamSessionId = null;
+    _jamPeers.clear();
+    _jamGuestHostId = null;
+    _jamGuestHostName = '';
+    _legacyJamActive = false;
+    notifyListeners();
+  }
+
+  void _onPeerDisconnected(String peerId) {
+    if (_jamRole == JamRole.host) {
+      final status = _jamPeers[peerId];
+      if (status != null && status.isJoined) {
+        _setJamPeer(status.copyWith(
+            phase: JamPeerPhase.disconnected, clearDrift: true));
+      }
+    } else if (_jamRole == JamRole.guest && peerId == _jamGuestHostId) {
+      // Host vanished: keep playing this song to its end, Jam is over.
+      _jamGuestTimer?.cancel();
+      _jamRole = JamRole.none;
+      _jamSessionId = null;
+      _jamGuestHostId = null;
+      _jamGuestHostName = '';
+      notifyListeners();
+    }
+  }
+
+  // ── BT Connect send-to-phone (4.3 item 6A) ───────────────────────────
+  //
+  // While a song plays here, send it to a connected phone and it plays
+  // THERE from the same position. This phone keeps playing too (send,
+  // not move) — the sheet says so. If that phone lacks the file it is
+  // transferred first (existing Connect transfer, receiver accepts),
+  // then played. A 4.2 phone has no send.play, so the fallback uses
+  // its library browse + play-on-peer, then a seek; position there is
+  // approximate and the result says so.
+
+  /// [onState] receives honest progress lines: connecting /
+  /// transferring / playing / failed with the real error text.
+  Future<({bool ok, String message})> sendCurrentTrackToPeer(
+    String peerId, {
+    void Function(String state)? onState,
+  }) async {
+    final node = _node;
+    final peer = node?.peer(peerId);
+    final track = _handler.currentTrack;
+    if (node == null || peer == null) {
+      return (ok: false, message: 'That phone is not connected.');
+    }
+    if (track == null) return (ok: false, message: 'Nothing is playing.');
+    onState?.call('Connecting to ${peer.name}');
+    if (peer.caps.contains(connectCapJam)) {
+      var result = await _sendPlayRequest(peerId, track);
+      if (result == 'missing') {
+        onState?.call(
+            'Sending the song to ${peer.name} — accept it on that phone');
+        final outcome = await pushTrack(peerId, track.id);
+        if (!outcome.ok) {
+          return (
+            ok: false,
+            message: outcome.message.isEmpty
+                ? 'Transfer ${outcome.code}.'
+                : outcome.message
+          );
+        }
+        onState?.call('Starting it on ${peer.name}');
+        result = await _sendPlayRequest(peerId, track);
+      }
+      if (result == 'ok') {
+        return (ok: true, message: 'Playing on ${peer.name}');
+      }
+      return (ok: false, message: result);
+    }
+    // 4.2 fallback: browse that phone for the same song, play it
+    // there; transfer first if it is not there.
+    if (!peer.caps.contains(connectCapLibrary)) {
+      return (
+        ok: false,
+        message:
+            'Update BTmus on ${peer.name}, or turn on library sharing there.'
+      );
+    }
+    try {
+      onState?.call('Looking for the song on ${peer.name}');
+      var remote = await _findOnPeer(peerId, track);
+      if (remote == null) {
+        onState?.call(
+            'Sending the song to ${peer.name} — accept it on that phone');
+        final outcome = await pushTrack(peerId, track.id);
+        if (!outcome.ok) {
+          return (
+            ok: false,
+            message: outcome.message.isEmpty
+                ? 'Transfer ${outcome.code}.'
+                : outcome.message
+          );
+        }
+        remote = await _findOnPeer(peerId, track);
+        if (remote == null) {
+          return (
+            ok: false,
+            message: 'Sent, but ${peer.name} does not list it yet. '
+                'Open its library there and tap it.'
+          );
+        }
+      }
+      onState?.call('Starting it on ${peer.name}');
+      await playOnPeer(peerId, remote);
+      // Best-effort position: seek once that phone reports the song.
+      final targetMs = _localState().positionMs;
+      for (var i = 0; i < 12; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        final s = node.peer(peerId)?.state;
+        if (s != null &&
+            s.title?.trim().toLowerCase() ==
+                track.title.trim().toLowerCase()) {
+          node.sendCommand(
+              peerId, ConnectCommand('seek', seekMs: targetMs));
+          break;
+        }
+      }
+      return (
+        ok: true,
+        message: 'Playing on ${peer.name} (position approximate on 4.2)'
+      );
+    } on ConnectFeatureException catch (e) {
+      return (ok: false, message: e.message);
+    } catch (e) {
+      return (ok: false, message: 'Failed: $e');
+    }
+  }
+
+  Future<String> _sendPlayRequest(String peerId, Track track) async {
+    final node = _node;
+    if (node == null) return 'Connect is not running.';
+    try {
+      final m = await node.request(
+        peerId,
+        'send.play',
+        {
+          'track': _refOf(track).toJson(),
+          'positionMs': _localState().positionMs,
+        },
+        timeout: const Duration(seconds: 10),
+      );
+      if (m.body['ok'] == true) return 'ok';
+      if (m.body['code'] == 'missing') return 'missing';
+      final message = m.body['message'];
+      return message is String && message.isNotEmpty
+          ? message
+          : 'That phone could not play it (${m.body['code'] ?? 'error'}).';
+    } on TimeoutException {
+      return 'That phone did not answer — keep BTmus open there.';
+    } catch (_) {
+      return 'That phone is not reachable on this Wi-Fi.';
+    }
+  }
+
+  Future<ConnectRemoteTrack?> _findOnPeer(
+      String peerId, Track track) async {
+    final page = await fetchPage(peerId, query: track.title, page: 0);
+    for (final t in page.tracks) {
+      if (track.sha256.isNotEmpty && t.sha256 == track.sha256) return t;
+    }
+    for (final t in page.tracks) {
+      if (t.title.trim().toLowerCase() == track.title.trim().toLowerCase() &&
+          (track.artist.isEmpty ||
+              t.artist.trim().toLowerCase() ==
+                  track.artist.trim().toLowerCase())) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  // ── Guest side: incoming jam.* / send.* ──────────────────────────────
+
+  Future<void> _handleJamMessage(ConnectPeer peer, ConnectMessage m) async {
+    final node = _node;
+    if (node == null) return;
+    final body = m.body;
+    final req = body['req'];
+    void reply(String type, Map<String, Object?> result) {
+      if (req is String) node.sendTo(peer.deviceId, type, {...result, 'req': req});
+    }
+
+    switch (m.type) {
+      case 'jam.clock':
+        final t1 = DateTime.now().millisecondsSinceEpoch;
+        reply('jam.clock.result', {
+          't0': body['t0'],
+          't1': t1,
+          't2': DateTime.now().millisecondsSinceEpoch,
+        });
+      case 'jam.has':
+        final ref = JamTrackRef.fromJson(body['track']);
+        reply('jam.has.result',
+            {'has': ref != null && await _jamFindLocal(ref) != null});
+      case 'jam.join':
+        final join = JamJoinRequest.fromJson(body);
+        if (join == null) {
+          reply('jam.join.result',
+              {'ok': false, 'code': 'bad_request', 'message': 'Bad Jam invite.'});
+          return;
+        }
+        if (_jamRole == JamRole.host) {
+          reply('jam.join.result', {
+            'ok': false,
+            'code': 'busy',
+            'message': 'That phone is hosting its own Jam.'
+          });
+          return;
+        }
+        final local = await _jamFindLocal(join.track);
+        if (local == null) {
+          reply('jam.join.result', {'ok': false, 'code': 'missing'});
+          return;
+        }
+        _jamRole = JamRole.guest;
+        _jamSessionId = join.sessionId;
+        _jamGuestHostId = peer.deviceId;
+        _jamGuestHostName = join.hostName;
+        // Offset estimate from the scheduled start: the host sent
+        // this about one network hop ago, so this estimate is off by
+        // roughly that hop (a few ms to a few tens of ms on Wi-Fi).
+        // The host's drift checker measures the offset properly
+        // (jam.clock) and is the authority; it fixes residual error
+        // with seeks past the hysteresis threshold.
+        _jamGuestOffsetMs = (DateTime.now().millisecondsSinceEpoch +
+                jamScheduleLeadMs) -
+            join.startAtHostMs;
+        notifyListeners();
+        reply('jam.join.result', {'ok': true});
+        await _jamGuestLoad(
+          track: local,
+          nextRef: join.nextTrack,
+          positionMs: join.positionMs,
+          startAtHostMs: join.startAtHostMs,
+          playing: join.playing,
+        );
+      case 'jam.control':
+        final control = JamControl.fromJson(body);
+        if (control == null ||
+            _jamRole != JamRole.guest ||
+            control.sessionId != _jamSessionId ||
+            peer.deviceId != _jamGuestHostId) {
+          return; // Not our session: ignore, never obey a stranger Jam.
+        }
+        await _jamGuestControl(control);
+      case 'jam.position':
+        if (_jamRole != JamRole.guest || body['sessionId'] != _jamSessionId) {
+          reply('jam.position.result', {
+            'positionMs': 0,
+            'atMs': DateTime.now().millisecondsSinceEpoch,
+            'playing': false,
+            'title': '',
+          });
+          return;
+        }
+        final state = _localState();
+        reply('jam.position.result', {
+          'positionMs': state.positionMs,
+          'atMs': DateTime.now().millisecondsSinceEpoch,
+          'playing': state.playing,
+          'title': state.title ?? '',
+        });
+      case 'jam.leave':
+        if (_jamRole == JamRole.host && body['sessionId'] == _jamSessionId) {
+          final status = _jamPeers[peer.deviceId];
+          if (status != null) {
+            _setJamPeer(status.copyWith(
+                phase: JamPeerPhase.left, clearDrift: true));
+          }
+        } else if (_jamRole == JamRole.guest &&
+            body['sessionId'] == _jamSessionId &&
+            peer.deviceId == _jamGuestHostId) {
+          // Host exited: pause here, host keeps playing there.
+          _jamGuestTimer?.cancel();
+          await _handler.pause();
+          _jamRole = JamRole.none;
+          _jamSessionId = null;
+          _jamGuestHostId = null;
+          _jamGuestHostName = '';
+          notifyListeners();
+        }
+      case 'send.play':
+        final ref = JamTrackRef.fromJson(body['track']);
+        if (ref == null) {
+          reply('send.play.result',
+              {'ok': false, 'code': 'bad_request', 'message': 'Bad send request.'});
+          return;
+        }
+        final local = await _jamFindLocal(ref);
+        if (local == null) {
+          reply('send.play.result', {'ok': false, 'code': 'missing'});
+          return;
+        }
+        try {
+          await _handler.setTrackQueueAndPlay([local],
+              sourceLabel: 'BT Connect');
+          final pos = body['positionMs'];
+          if (pos is num && pos.toInt() > 0) {
+            await _handler.seek(Duration(milliseconds: pos.toInt()));
+          }
+          reply('send.play.result', {'ok': true});
+        } catch (e) {
+          reply('send.play.result',
+              {'ok': false, 'code': 'error', 'message': 'Could not play: $e'});
+        }
+      default:
+        // Unknown jam.* from a newer phone: ignore, never fatal.
+        return;
+    }
+  }
+
+  /// Match a Jam track reference in this phone's library: exact
+  /// sha256 first, then title+artist, then title alone.
+  Future<Track?> _jamFindLocal(JamTrackRef ref) async {
+    if (ref.sha256.isNotEmpty) {
+      final bySha = await _library.findBySha256(ref.sha256);
+      if (bySha != null) return bySha;
+    }
+    final tracks = await _library.getAllTracks();
+    final title = ref.title.trim().toLowerCase();
+    final artist = ref.artist.trim().toLowerCase();
+    for (final t in tracks) {
+      if (t.title.trim().toLowerCase() == title &&
+          (artist.isEmpty || t.artist.trim().toLowerCase() == artist)) {
+        return t;
+      }
+    }
+    for (final t in tracks) {
+      if (t.title.trim().toLowerCase() == title) return t;
+    }
+    return null;
+  }
+
+  /// Guest: load [track] (queue primed with the next song when it is
+  /// already here, so a late broadcast still advances), seek to
+  /// [positionMs], and play at the shared start instant. The handler
+  /// has no load-paused API, so a track change can blip briefly before
+  /// the pause lands — stated honestly; the checker fixes timing.
+  Future<void> _jamGuestLoad({
+    required Track track,
+    required JamTrackRef? nextRef,
+    required int positionMs,
+    required int startAtHostMs,
+    required bool playing,
+  }) async {
+    _jamGuestTimer?.cancel();
+    final queue = <Track>[track];
+    if (nextRef != null) {
+      final next = await _jamFindLocal(nextRef);
+      if (next != null && next.id != track.id) queue.add(next);
+    }
+    final alreadyCurrent = _handler.currentTrack?.id == track.id &&
+        _handler.currentTracks.length == queue.length;
+    if (!alreadyCurrent) {
+      await _handler.pause();
+      await _handler.setTrackQueueAndPlay(queue, sourceLabel: 'Jam');
+      await _handler.pause();
+    }
+    await _handler.seek(Duration(milliseconds: positionMs));
+    if (!playing) return;
+    final startAtGuestMs = startAtHostMs + _jamGuestOffsetMs;
+    final delayMs =
+        startAtGuestMs - DateTime.now().millisecondsSinceEpoch;
+    if (delayMs <= 0) {
+      // Start instant already passed (slow load): play now and seek to
+      // where the song should already be.
+      await _handler
+          .seek(Duration(milliseconds: positionMs - delayMs));
+      await _handler.play();
+    } else {
+      _jamGuestTimer = Timer(Duration(milliseconds: delayMs), () {
+        if (_jamRole == JamRole.guest) unawaited(_handler.play());
+      });
+    }
+  }
+
+  Future<void> _jamGuestControl(JamControl control) async {
+    switch (control.action) {
+      case 'pause':
+        _jamGuestTimer?.cancel();
+        await _handler.pause();
+        if (control.positionMs > 0) {
+          await _handler.seek(Duration(milliseconds: control.positionMs));
+        }
+      case 'play':
+      case 'seek':
+      case 'track':
+        final ref = control.track;
+        if (ref == null) {
+          // Position-only control on the current song.
+          _jamGuestTimer?.cancel();
+          await _handler.seek(Duration(milliseconds: control.positionMs));
+          if (control.action != 'seek' || _localState().playing) {
+            final delayMs = control.startAtHostMs +
+                _jamGuestOffsetMs -
+                DateTime.now().millisecondsSinceEpoch;
+            if (delayMs <= 0) {
+              await _handler.play();
+            } else {
+              await _handler.pause();
+              _jamGuestTimer =
+                  Timer(Duration(milliseconds: delayMs), () {
+                if (_jamRole == JamRole.guest) unawaited(_handler.play());
+              });
+            }
+          }
+          return;
+        }
+        final local = await _jamFindLocal(ref);
+        if (local == null) {
+          // Song not here (transfer declined / prefetch missed): pause
+          // rather than play the wrong thing. The host checker sees
+          // the title mismatch, flags catching-up and sends the file.
+          _jamGuestTimer?.cancel();
+          await _handler.pause();
+          return;
+        }
+        final playing = control.action != 'seek' || _localState().playing;
+        await _jamGuestLoad(
+          track: local,
+          nextRef: control.nextTrack,
+          positionMs: control.positionMs,
+          startAtHostMs: control.startAtHostMs,
+          playing: playing,
+        );
+    }
+  }
 
   // ── Deliberate ID / name changes (Connect screen only) ──
 
@@ -700,6 +1647,13 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
     _rebrowseTimer?.cancel();
     _debounce?.cancel();
     _jamTimer?.cancel();
+    _jamPollTimer?.cancel();
+    _jamGuestTimer?.cancel();
+    _jamRole = JamRole.none;
+    _jamSessionId = null;
+    _jamPeers.clear();
+    _jamGuestHostId = null;
+    _jamGuestHostName = '';
     WidgetsBinding.instance.removeObserver(this);
     for (final sub in _handlerSubs) {
       await sub.cancel();
@@ -745,4 +1699,39 @@ class ConnectService extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_teardownNetwork());
     super.dispose();
   }
+}
+
+/// Routes jam.* / send.* to the service and everything else to the
+/// library/transfer engine, advertising the Jam capability alongside
+/// the engine's. The engine itself is untouched: unknown types were
+/// already non-fatal there, and a 4.2 peer simply never advertises
+/// [connectCapJam], so it is never sent a Jam message.
+class _JamExtension implements ConnectNodeExtension {
+  _JamExtension(this._inner, this._service);
+  final ConnectLibraryEngine _inner;
+  final ConnectService _service;
+
+  @override
+  List<String> get caps => [..._inner.caps, connectCapJam];
+
+  @override
+  void attach(ConnectNode node) => _inner.attach(node);
+
+  @override
+  Future<void> handle(ConnectPeer peer, ConnectMessage message) {
+    if (message.type.startsWith('jam.') ||
+        message.type.startsWith('send.')) {
+      return _service._handleJamMessage(peer, message);
+    }
+    return _inner.handle(peer, message);
+  }
+
+  @override
+  void peerDisconnected(String peerId) {
+    _inner.peerDisconnected(peerId);
+    _service._onPeerDisconnected(peerId);
+  }
+
+  @override
+  Future<void> close() => _inner.close();
 }

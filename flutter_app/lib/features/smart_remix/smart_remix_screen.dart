@@ -66,6 +66,7 @@ class SmartRemixScreen extends ConsumerWidget {
           ],
         ),
       );
+      nameCtrl.dispose();
       if (name == null || name.isEmpty) return;
       try {
         final repo = ref.read(playlistRepositoryProvider);

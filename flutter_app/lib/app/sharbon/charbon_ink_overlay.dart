@@ -24,15 +24,22 @@ import '../perf/resource_mode.dart';
 /// faces right, mirrored for left. Walk translate 2.462 canvas px
 /// per frame so paws never slide (horizontal component).
 ///
-/// PERF (item 11, top crash priority): the 17 atlas sheets are
-/// 2880 px wide and up to 7500 px tall — decoding all of them (the
-/// old behaviour) is ~613 MB of RGBA. Now ONLY the active
-/// behaviour's sheet is decoded, capped to the on-screen size, and
-/// the previous sheet is disposed on every switch. Ticker pauses
-/// when the app is backgrounded, in low-resources mode
-/// ([BtResourceMode.low]: one static sitting pose, no ticker), and
-/// under reduced-motion. Hit-testing covers only Charbon's body
-/// box; the rest of the overlay never intercepts touches.
+/// PERF (item 11, top crash priority; item 12 memory audit
+/// 2026-12-27): the 17 atlas sheets are 2880 px wide and up to
+/// 7500 px tall — decoding all of them is ~613 MB of RGBA, and even
+/// ONE sheet decoded at the old cap (frame 300 px, sheet 2400 px
+/// wide) was 9-57 MiB resident (sit_idle 54.9 MiB, enter_side
+/// 57.2 MiB) — the single biggest resident in the app and the main
+/// reason Ahmed saw ~95 MB. Now ONLY the active behaviour's sheet
+/// is decoded, under a hard decoded-byte budget
+/// ([charbonSheetBudgetBytes], 10 MiB): short clips stay sharp,
+/// long clips decode softer instead of eating RAM, and the
+/// previous sheet is disposed on every switch. In Minimal
+/// experience ([BtResourceMode.low]) / reduced-motion he is one
+/// static sitting frame EXTRACTED from the sheet — the sheet is
+/// disposed right after extraction, so resident Charbon is ~50 KB,
+/// no ticker. Hit-testing covers only Charbon's body box; the rest
+/// of the overlay never intercepts touches.
 
 // ---------------------------------------------------------------------------
 // Shared contract for slices B/C (player) — set these, Charbon reacts.
@@ -49,6 +56,33 @@ final ValueNotifier<double> charbonContextScale = ValueNotifier<double>(1);
 /// from `isPlayingProvider`.
 final ValueNotifier<bool> charbonSongPlaying = ValueNotifier<bool>(false);
 
+/// Hard cap on one decoded Charbon sheet, RGBA bytes (item 12).
+const int charbonSheetBudgetBytes = 10 * 1024 * 1024;
+
+/// Sheet decode width for a [sheetWidth]x[sheetHeight] atlas whose
+/// frames want [frameTargetPx] each (8 frames across), bounded so
+/// the decoded RGBA sheet never exceeds [maxDecodedBytes].
+int charbonSheetTargetWidth({
+  required double sheetWidth,
+  required double sheetHeight,
+  required double frameTargetPx,
+  int maxDecodedBytes = charbonSheetBudgetBytes,
+}) {
+  final desired = frameTargetPx * 8;
+  final maxPixels = maxDecodedBytes / 4;
+  final budgetWidth =
+      sheetWidth * math.sqrt(maxPixels / (sheetWidth * sheetHeight));
+  return math.min(desired, budgetWidth).clamp(64.0, sheetWidth).round();
+}
+
+/// Decoded RGBA bytes of a sheet decoded at [targetWidth].
+int charbonDecodedSheetBytes({
+  required double sheetWidth,
+  required double sheetHeight,
+  required int targetWidth,
+}) =>
+    (targetWidth * (sheetHeight * targetWidth / sheetWidth) * 4).round();
+
 class CharbonInkOverlay extends StatefulWidget {
   const CharbonInkOverlay({super.key, this.sizeScale = 1});
 
@@ -61,16 +95,22 @@ class CharbonInkOverlay extends StatefulWidget {
 }
 
 class _Clip {
-  _Clip(this.image, this.frames, this.loop);
+  _Clip(this.image, this.frames, this.loop, {this.singleFrame = false});
   final ui.Image image;
   final List<Rect> frames; // already scaled to the decoded sheet size
   final bool loop;
+
+  /// Minimal/reduced-motion: [image] is one extracted frame, not a
+  /// sheet. Toggling modes must reload rather than reuse it.
+  final bool singleFrame;
 }
 
 class _Meta {
   _Meta(this.rawFrames, this.loop);
   final List<Rect> rawFrames; // in original 2880-wide sheet coordinates
   final bool loop;
+  double get sheetHeight =>
+      rawFrames.fold(0.0, (m, r) => math.max(m, r.bottom));
 }
 
 enum _Edge { left, right, top, bottom }
@@ -146,6 +186,7 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
   final Map<String, _Meta> _meta = {}; // JSON only, tiny
 
   Ticker? _ticker;
+  Timer? _startTimer;
   Duration _last = Duration.zero;
   double _frameAcc = 0;
   int _frame = 0;
@@ -252,7 +293,7 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
     _ticker = createTicker(_tick);
     // First-frame interactivity first (Ahmed 2026-12-25): Charbon's
     // base64 sheet decode waits until the shell is touchable.
-    Timer(const Duration(seconds: 2), () {
+    _startTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) _start();
     });
   }
@@ -274,6 +315,7 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
 
   @override
   void dispose() {
+    _startTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     BtResourceMode.low.removeListener(_onModeChanged);
     charbonContextScale.removeListener(_onContextScale);
@@ -379,16 +421,21 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
         pngBytes = base64Decode(b64.replaceAll(RegExp(r'\s'), ''));
         rootBundle.evict('ci/charbon_ink/$name.png.b64');
       }
-      // Cap decode to what is actually on screen: one frame needs at
-      // most _displayW*dpr px; sheet is 8 frames wide. Low mode
-      // decodes smaller still. Never decode at native 2880.
-      final frameTarget = _low
-          ? 128.0
-          : (_baseW * widget.sizeScale.clamp(0.6, 1.8) * _dpr)
+      // Cap decode by BYTES, not just width (item 12): the old
+      // width-only cap left tall sheets at 9-57 MiB resident. One
+      // frame wants _displayW*dpr px, but the whole sheet must fit
+      // charbonSheetBudgetBytes; long clips decode softer.
+      final frameTarget =
+          (_baseW * widget.sizeScale.clamp(0.6, 1.8) * _dpr)
               .clamp(160.0, 300.0);
+      final targetWidth = charbonSheetTargetWidth(
+        sheetWidth: _sheetW,
+        sheetHeight: meta.sheetHeight,
+        frameTargetPx: frameTarget,
+      );
       final codec = await ui.instantiateImageCodec(
         pngBytes,
-        targetWidth: (frameTarget * 8).round(),
+        targetWidth: targetWidth,
       );
       final image = (await codec.getNextFrame()).image;
       codec.dispose();
@@ -397,6 +444,33 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
           .map((r) => Rect.fromLTWH(
               r.left * s, r.top * s, r.width * s, r.height * s))
           .toList();
+      if (_frozen) {
+        // Minimal/reduced-motion: extract the one static sitting
+        // frame and dispose the sheet — resident Charbon ~50 KB
+        // instead of a whole atlas. The sheet decode above is
+        // transient and budget-capped.
+        final src = frames[40.clamp(0, frames.length - 1)];
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawImageRect(
+          image,
+          src,
+          Rect.fromLTWH(0, 0, src.width, src.height),
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+        final picture = recorder.endRecording();
+        final single = await picture.toImage(
+            src.width.round().clamp(1, 512),
+            src.height.round().clamp(1, 512));
+        picture.dispose();
+        image.dispose();
+        return _Clip(
+          single,
+          [Rect.fromLTWH(0, 0, single.width.toDouble(),
+              single.height.toDouble())],
+          false,
+          singleFrame: true,
+        );
+      }
       return _Clip(image, frames, meta.loop);
     } catch (_) {
       return null;
@@ -415,7 +489,9 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
       _phaseBudget = budget;
       return;
     }
-    if (name == _activeClipName && _clip != null) {
+    if (name == _activeClipName &&
+        _clip != null &&
+        _clip!.singleFrame == _frozen) {
       _phase = p;
       _frame = 0;
       _frameAcc = 0;
@@ -426,6 +502,14 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
     }
     final gen = ++_loadGen;
     _loading = true;
+    if (_low && _clip != null) {
+      // Minimal: never hold old + new sheet at once — dispose first,
+      // peak memory halves. He blinks out for the decode, honestly.
+      _clip!.image.dispose();
+      _clip = null;
+      _activeClipName = null;
+      if (mounted) setState(() {});
+    }
     final clip = await _decode(name);
     if (!mounted || gen != _loadGen) {
       clip?.image.dispose();

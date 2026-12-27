@@ -433,10 +433,6 @@ class ConnectConnection {
   void _onBytes(List<int> bytes) {
     if (_closed) return;
     _buffer.addAll(bytes);
-    if (_buffer.length > connectMaxFrameBytes && !_buffer.contains(0x0A)) {
-      _finish('frame too large');
-      return;
-    }
     var nl = _buffer.indexOf(0x0A);
     while (nl >= 0 && !_closed) {
       final line = _buffer.sublist(0, nl);
@@ -447,6 +443,12 @@ class ConnectConnection {
       }
       if (line.isNotEmpty) _onLine(line);
       nl = _buffer.indexOf(0x0A);
+    }
+    // Item 12: after draining complete frames, the residual partial
+    // frame is bounded — a peer streaming newline-free bytes cannot
+    // grow this buffer without limit.
+    if (!_closed && _buffer.length > connectMaxFrameBytes) {
+      _finish('frame too large');
     }
   }
 

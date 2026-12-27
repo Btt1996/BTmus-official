@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/sea/living_sea.dart';
 import '../../app/theme/btt_theme.dart';
@@ -10,6 +11,7 @@ import '../../app/sharbon/sharbon_overlay.dart' show sharbonModSettings;
 import '../../core/networking/safe_url.dart';
 import '../addons/addon_models.dart';
 import '../addons/addons_screen.dart' show AddonStore;
+import '../import_center/youtube/youtube_client_profiles.dart';
 import '../provider/provider_models.dart';
 import '../provider/provider_store.dart';
 import 'mod_models.dart';
@@ -90,6 +92,15 @@ class ModRuntime {
     BttColors.clearUiOverride();
     registeredProviders.clear();
     seaDominantOverrides.clear();
+    // YouTube client profiles from mods live only while their mod
+    // is enabled: cleared here, rewritten by a youtube module
+    // below. Import-settings profiles are untouched (they win).
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(YoutubeClientProfiles.modPrefsKey);
+    } catch (_) {
+      // Prefs unavailable (some tests): profiles stay as stored.
+    }
     final applied = <String>[];
     final notes = <String>[];
     // Mod-registered providers live only while their mod is enabled:
@@ -272,6 +283,30 @@ class ModRuntime {
           await addonSaver(spec);
           applied.add('addon:${spec.id}');
           notes.add('Addon "${spec.name}" added to the Addons menu.');
+        case 'youtube':
+          // Built-in YouTube extractor client profiles. Declarative
+          // facts only, strictly validated; stored under the mod key
+          // so an Import-settings override still wins over a mod.
+          // Module file shape: {"youtubeClientProfiles": [ ... ]}
+          if (!mod.manifest.permissions.contains('network')) {
+            throw const ModException(
+                'YouTube profiles module without network permission.');
+          }
+          final List<YoutubeClientProfile> profiles;
+          try {
+            profiles = YoutubeClientProfiles.parseOverride(
+                map['youtubeClientProfiles']);
+          } on FormatException catch (e) {
+            throw ModException(
+                'YouTube profiles module invalid: ${e.message}');
+          }
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(YoutubeClientProfiles.modPrefsKey,
+              YoutubeClientProfiles.encode(profiles));
+          applied.add('youtube-profiles:${mod.id}');
+          notes.add('YouTube client profiles from '
+              '"${mod.manifest.name}" applied '
+              '(${profiles.map((p) => p.clientName).join(', ')}).');
       }
     }
   }

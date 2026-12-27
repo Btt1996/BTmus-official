@@ -87,6 +87,34 @@ void main() {
       expect(() => aes128CbcDecrypt([], key, iv), throwsFormatException);
     });
 
+    test('streaming decryptor matches whole-buffer in odd chunks', () {
+      // Item 12: HLS segments stream-decrypt, never whole in RAM.
+      final data = List<int>.generate(100000, (i) => (i * 31 + 7) & 0xff);
+      final ct = aes128CbcEncrypt(data, key, iv);
+      final decryptor = Aes128CbcDecryptor(key, iv);
+      final out = <int>[];
+      var at = 0;
+      for (final size in [1, 15, 16, 17, 4096, 65537, 3]) {
+        if (at >= ct.length) break;
+        final end = at + size > ct.length ? ct.length : at + size;
+        out.addAll(decryptor.add(ct.sublist(at, end)));
+        at = end;
+      }
+      if (at < ct.length) out.addAll(decryptor.add(ct.sublist(at)));
+      out.addAll(decryptor.finish());
+      expect(out, data);
+    });
+
+    test('streaming decryptor rejects bad padding and truncation', () {
+      final ct = aes128CbcEncrypt(utf8.encode('hello world'), key, iv);
+      final corrupted = List<int>.from(ct);
+      corrupted[corrupted.length - 1] ^= 0xff;
+      final d1 = Aes128CbcDecryptor(key, iv)..add(corrupted);
+      expect(d1.finish, throwsFormatException);
+      final d2 = Aes128CbcDecryptor(key, iv)..add(ct.sublist(0, 20));
+      expect(d2.finish, throwsFormatException);
+    });
+
     test('wrong key/IV lengths throw FormatException', () {
       expect(() => aes128CbcDecrypt(List.filled(16, 0), [1, 2], iv),
           throwsFormatException);

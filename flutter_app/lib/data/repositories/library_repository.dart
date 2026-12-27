@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/core/errors/app_failure.dart';
 import 'package:btmu/core/services/ios_audio_bridge.dart';
 import 'package:btmu/core/storage/local_database.dart';
@@ -295,9 +297,12 @@ class LibraryRepository {
       artworkDestPath: artworkDestPath,
     );
 
+    // A file the user shared from Files/Photos is their own file,
+    // like a local pick: its embedded title wins over the filename.
     final effectiveTitle = (nativeMeta?.title != null &&
             nativeMeta!.title!.isNotEmpty &&
-            sourceProvider == 'local_file')
+            (sourceProvider == 'local_file' ||
+                sourceProvider == 'share_extension'))
         ? nativeMeta.title!
         : rawTitle;
     final effectiveArtist = (rawArtist == null ||
@@ -440,15 +445,27 @@ class LibraryRepository {
       final file = File(track.localFilePath);
       if (!await file.exists()) return false;
 
+      // Minimal experience indexes 60 s instead of 180 s: PCM is
+      // Float64, so 180 s is ~16 MB transient, 60 s ~5 MB (item 12).
+      final maxSeconds = BtResourceMode.low.value ? 60 : 180;
       var pcm = await IosAudioBridge.extractMonoPcm(
-          filePath: file.path, maxSeconds: 180);
+          filePath: file.path, maxSeconds: maxSeconds);
       if (pcm.isEmpty && track.format.toUpperCase() == 'WAV') {
         // Native extraction is the only resampling path. The pure-Dart
         // WAV decoder assumes 11,025 Hz samples, so a 44,100 Hz WAV
         // decoded here would index landmarks at a 4x-wrong time scale and
         // store a wrong tempo as measured. Only use the fallback at the
         // target rate; otherwise leave the track estimated.
-        final bytes = await file.readAsBytes();
+        // Bounded read (item 12): header + maxSeconds of 11,025 Hz
+        // stereo 16-bit PCM is all the decoder can use. The old
+        // readAsBytes held a whole WAV (hundreds of MB for a long
+        // file) in RAM during background indexing.
+        final cap = 64 * 1024 + maxSeconds * 11025 * 2 * 2;
+        final bytes = await file
+            .openRead(0, cap)
+            .fold<BytesBuilder>(BytesBuilder(copy: false),
+                (b, chunk) => b..add(chunk))
+            .then((b) => b.takeBytes());
         if (LocalFingerprintEngine.wavSampleRateHz(bytes) ==
             LocalFingerprintEngine.targetSampleRate) {
           pcm = LocalFingerprintEngine.decodeWavBytesToMonoFloat(bytes);

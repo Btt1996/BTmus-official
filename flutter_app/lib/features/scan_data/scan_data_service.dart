@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../app/perf/resource_mode.dart';
 import '../../core/utilities/sha256_helper.dart';
 import '../../core/utilities/tag_writer/tag_writer.dart';
 import '../../data/models/track.dart';
@@ -104,13 +105,19 @@ class ScanDataService {
     required String format,
     required Uint8List image,
     required String mimeType,
-  }) =>
-      Isolate.run(() => TagWriter.embedCover(
-            file: File(path),
-            format: format,
-            image: image,
-            mimeType: mimeType,
-          ));
+  }) {
+    // Capture before the isolate: BtResourceMode is main-isolate state.
+    final cap = BtResourceMode.low.value
+        ? TagWriter.minimalMaxFileBytes
+        : TagWriter.defaultMaxFileBytes;
+    return Isolate.run(() => TagWriter.embedCover(
+          file: File(path),
+          format: format,
+          image: image,
+          mimeType: mimeType,
+          maxFileBytes: cap,
+        ));
+  }
 
   static Future<TagSaveResult> _writeMetadataOffThread({
     required String path,
@@ -121,8 +128,11 @@ class ScanDataService {
     required String genre,
     Uint8List? cover,
     String? coverMimeType,
-  }) =>
-      Isolate.run(() => TagWriter.writeMetadata(
+  }) {
+    final cap = BtResourceMode.low.value
+        ? TagWriter.minimalMaxFileBytes
+        : TagWriter.defaultMaxFileBytes;
+    return Isolate.run(() => TagWriter.writeMetadata(
             file: File(path),
             format: format,
             title: title,
@@ -131,7 +141,9 @@ class ScanDataService {
             genre: genre,
             cover: cover,
             coverMimeType: coverMimeType,
+            maxFileBytes: cap,
           ));
+  }
 
   static Future<Directory> _defaultArtworkDir() async {
     final docs = await getApplicationDocumentsDirectory();

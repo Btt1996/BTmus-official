@@ -36,16 +36,28 @@ Future<void> main() async {
     return true;
   };
 
-  // Btmus 4.2: hard artwork cache cap. The default Flutter image cache
-  // is allowed to grow to 100 MB / 1000 images, which on a 4 GB iPhone XS
-  // Max translates to memory pressure during library scrolls. Lowered
-  // further 2026-12-25 (crash after skipping 3-4 songs): 32 MB / 120
-  // images. Covers decode at display size (btt_artwork.dart caps both
-  // dimensions), so the visible set is a few MB; the rest is headroom
-  // the OS never has to reclaim by killing other apps.
-  PaintingBinding.instance.imageCache
-    ..maximumSize = 120
-    ..maximumSizeBytes = 32 * 1024 * 1024;
+  // Item 12 memory audit: hard artwork cache cap. Flutter's default
+  // is 100 MB / 1000 images, which on a 4 GB iPhone XS Max means
+  // memory pressure during library scrolls. BtResourceMode owns the
+  // numbers now: 24 MB / 100 normally, 8 MB / 40 in Minimal
+  // experience. Covers decode at display size (btt_artwork.dart caps
+  // both dimensions), so the visible set is a few MB; the rest is
+  // headroom the OS never has to reclaim by killing other apps.
+  BtResourceMode.applyImageCacheCaps();
+
+  // Item 12 launch guard, before any heavy init: if the previous
+  // launch never finished starting (marker still set), this launch
+  // provisionally runs in Minimal experience — in memory only, not
+  // persisted — and the app shows the launch choice before the
+  // heavy shell. Ahmed's pick is what gets persisted.
+  final previousLaunchUnclean = await BtLaunchGuard.beginLaunch();
+  await BtResourceMode.load();
+  final showLaunchChoice =
+      previousLaunchUnclean && !BtResourceMode.low.value;
+  if (showLaunchChoice) {
+    BtResourceMode.low.value = true; // provisional until he chooses
+    BtResourceMode.applyImageCacheCaps();
+  }
 
   // Item 16 + theme choice: load before the first frame so a
   // low-resources user never pays for one animated frame. Both
@@ -55,24 +67,29 @@ Future<void> main() async {
   // Deferred after first frame (Ahmed 2026-12-25 touch death):
   // base64 font decode must never gate runApp/interactivity.
   unawaited(() async {
-  try {
-    final b64 =
-        await rootBundle.loadString('ci/fonts/PlusJakartaSans.ttf.b64');
-    final loader = FontLoader('PlusJakartaSans')
-      ..addFont(Future.value(ByteData.sublistView(
-          base64Decode(b64.replaceAll(RegExp(r'\s'), '')))));
-    await loader.load();
-    rootBundle.evict('ci/fonts/PlusJakartaSans.ttf.b64');
-  } catch (e) {
-    debugPrint('Btmus startup: Plus Jakarta load failed: $e');
-  }
+    // Plus Jakarta (buttons) + btfontbeja Bold (BTshare wordmark's
+    // "share" only, Ahmed 2026-12-27; OFL, see assets/fonts).
+    for (final (family, asset) in [
+      ('PlusJakartaSans', 'ci/fonts/PlusJakartaSans.ttf.b64'),
+      ('btfontbeja', 'ci/fonts/btfontbeja-Bold.ttf.b64'),
+    ]) {
+      try {
+        final b64 = await rootBundle.loadString(asset);
+        final loader = FontLoader(family)
+          ..addFont(Future.value(ByteData.sublistView(
+              base64Decode(b64.replaceAll(RegExp(r'\s'), '')))));
+        await loader.load();
+        rootBundle.evict(asset);
+      } catch (e) {
+        debugPrint('Btmus startup: $family load failed: $e');
+      }
+    }
   }());
 
   try {
-    await BtResourceMode.load();
     await BtThemeChoice.load();
   } catch (e) {
-    debugPrint('Btmus startup: resource/theme load failed: $e');
+    debugPrint('Btmus startup: theme load failed: $e');
   }
 
   final db = LocalDatabase.instance;
@@ -155,7 +172,7 @@ Future<void> main() async {
         themeVariantProvider.overrideWith((ref) => savedVariant),
         customFontFamilyProvider.overrideWith((ref) => loadedFontFamily),
       ],
-      child: const BttMusicApp(),
+      child: BttMusicApp(showLaunchChoice: showLaunchChoice),
     ),
   );
 }

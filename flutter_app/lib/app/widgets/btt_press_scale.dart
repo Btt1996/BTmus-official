@@ -12,6 +12,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:btmu/app/btt_motion.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 
 class BttPressScale extends StatefulWidget {
   final Widget child;
@@ -44,7 +45,10 @@ class _BttPressScaleState extends State<BttPressScale> {
       onPointerCancel: (_) => _setPressed(false),
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
-        duration: BttMotion.microDuration,
+        // Minimal experience: press feedback is instant, no motion.
+        duration: BtResourceMode.low.value
+            ? Duration.zero
+            : BttMotion.microDuration,
         curve: BttMotion.microCurve,
         child: widget.child,
       ),

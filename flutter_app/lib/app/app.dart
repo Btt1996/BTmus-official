@@ -10,7 +10,9 @@ import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/perf/scroll_activity.dart';
 import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/theme/btt_theme.dart';
+import 'package:btmu/app/widgets/cover_wash.dart';
 import 'package:btmu/app/widgets/folding_nav_bar.dart';
+import 'package:btmu/app/sea/cover_colour.dart' show CoverColourCache;
 import 'package:btmu/app/sea/living_sea.dart';
 import 'package:btmu/app/shell/opening_lockup.dart';
 import 'package:btmu/app/user_name.dart';
@@ -18,6 +20,9 @@ import 'package:btmu/app/sharbon/charbon_ink_overlay.dart';
 import 'package:btmu/app/sharbon/sharbon_engine.dart' show SharbonModSettings;
 import 'package:btmu/app/sharbon/sharbon_overlay.dart' show sharbonModSettings;
 import 'package:btmu/core/deep_link.dart';
+import 'package:btmu/core/share_inbox.dart';
+import 'package:btmu/data/repositories/video_repository.dart';
+import 'package:btmu/features/videos/video_providers.dart';
 import 'package:btmu/data/models/track.dart';
 import 'package:btmu/data/repositories/library_repository.dart';
 import 'package:btmu/features/connect/connect_offer_dialog.dart';
@@ -31,7 +36,12 @@ import 'package:btmu/features/settings/settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class BttMusicApp extends ConsumerStatefulWidget {
-  const BttMusicApp({super.key});
+  const BttMusicApp({super.key, this.showLaunchChoice = false});
+
+  /// Item 12: the previous launch never finished starting, so main()
+  /// provisionally enabled Minimal experience and this app first
+  /// shows the launch choice instead of the heavy shell.
+  final bool showLaunchChoice;
 
   @override
   ConsumerState<BttMusicApp> createState() => _BttMusicAppState();
@@ -45,19 +55,56 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
   final ValueNotifier<bool> _playerSheetUp = ValueNotifier<bool>(false);
   late final _ChromeRouteObserver _chromeObserver =
       _ChromeRouteObserver(_playerSheetUp);
+  final GlobalKey<NavigatorState> _navigatorKey =
+      GlobalKey<NavigatorState>();
+  final BtMemoryPressure _memoryPressure = BtMemoryPressure();
+  Timer? _stableTimer;
+  late bool _showLaunchChoice = widget.showLaunchChoice;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Item 16/18 shared contract: load persisted choices once.
+    // Theme choice loads here; Minimal experience is loaded in
+    // main() BEFORE runApp (the launch guard may provisionally
+    // enable it), so it must not be reloaded over that decision.
     unawaited(BtThemeChoice.load());
-    unawaited(BtResourceMode.load());
+    // Minimal experience applies app-wide at once: one rebuild of
+    // the shell on toggle, every surface re-reads the mode.
+    BtResourceMode.low.addListener(_onResourceModeChanged);
+    if (!_showLaunchChoice) _armStableTimer();
+  }
+
+  void _onResourceModeChanged() {
+    if (BtResourceMode.low.value) CoverColourCache.instance.trimTo(32);
+    if (mounted) setState(() {});
+  }
+
+  /// First frame + short stable period => this launch finished
+  /// starting; clear the guard marker (item 12).
+  void _armStableTimer() {
+    _stableTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _showLaunchChoice) return;
+      _stableTimer = Timer(BtLaunchGuard.stablePeriod, () {
+        unawaited(BtLaunchGuard.markStable());
+      });
+    });
+  }
+
+  Future<void> _chooseLaunch({required bool minimal}) async {
+    // Persist Ahmed's choice (main only set it provisionally).
+    await BtResourceMode.setLow(minimal);
+    if (!mounted) return;
+    setState(() => _showLaunchChoice = false);
+    _armStableTimer();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    BtResourceMode.low.removeListener(_onResourceModeChanged);
+    _stableTimer?.cancel();
     _playerSheetUp.dispose();
     super.dispose();
   }
@@ -69,6 +116,62 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_showLaunchChoice) return; // marker stays until he chooses
+    switch (state) {
+      case AppLifecycleState.resumed:
+        unawaited(BtLaunchGuard.markForegrounded());
+        _armStableTimer();
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        _stableTimer?.cancel();
+        unawaited(BtLaunchGuard.markBackgrounded());
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  /// iOS memory pressure (item 12): trim decoded-image and cover
+  /// colour caches at once; if it repeats inside a minute, suggest
+  /// Minimal experience once. Never interrupts playback.
+  @override
+  void didHaveMemoryPressure() {
+    BtResourceMode.trimImageCache();
+    CoverColourCache.instance.clear();
+    final suggest = _memoryPressure.record(DateTime.now());
+    if (!suggest || BtResourceMode.low.value || _showLaunchChoice) {
+      return;
+    }
+    final context = _navigatorKey.currentState?.context;
+    if (context == null || !mounted) return;
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Memory is tight'),
+        content: const Text(
+          'iOS has warned BTmus about memory more than once just now. '
+          'Minimal experience lowers animation and memory use. '
+          'Your music keeps playing either way.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              unawaited(BtResourceMode.setLow(true));
+            },
+            child: const Text('Use Minimal experience'),
+          ),
+        ],
+      ),
+    ));
+  }
+
+  @override
   Widget build(BuildContext context) {
     // v3.0.5, items 9 + 12: the theme (palette + layout) and the custom
     // font are live state — changing either in Settings rebuilds the app
@@ -76,20 +179,43 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
     // (used directly by screens) in sync with the provider.
     final variant = ref.watch(themeVariantProvider);
     final customFontFamily = ref.watch(customFontFamilyProvider);
+    if (_showLaunchChoice) {
+      // Item 12: choice BEFORE the heavy shell — no sea, no
+      // Charbon, no Connect, no tab screens until Ahmed picks.
+      return MaterialApp(
+        title: 'BTmus',
+        debugShowCheckedModeBanner: false,
+        theme: BttTheme.buildTheme(
+          variant: variant,
+          customFontFamily: customFontFamily,
+          brightness: Brightness.dark,
+        ),
+        home: LaunchChoiceScreen(
+          onLaunchMinimal: () => _chooseLaunch(minimal: true),
+          onLaunchNormally: () => _chooseLaunch(minimal: false),
+        ),
+      );
+    }
     return ValueListenableBuilder<String>(
       valueListenable: BtThemeChoice.choice,
-      builder: (context, _, __) {
-        // Item 18 choice is stored, but light/system are SAFELY
-        // GATED to deep-sea dark for now (Ahmed device test
-        // 2026-12-25: pale sea + ivory ink = washed-out unreadable
-        // Home). The app must always open readable deep-sea,
-        // whatever the phone's system brightness. Ungate only
-        // after every screen's ink is audited for light contrast.
-        const brightness = Brightness.dark;
+      builder: (context, choice, __) {
+        // Fix 3 (Ahmed, 2026-12-27): the sun/moon control works.
+        // The 2026-12-25 dark gate is lifted — light ink was
+        // audited app-wide (BttColors light palette + flipped
+        // V2 glass/head/card copies + mini-player text), so pale
+        // sea no longer means ivory-on-pale. 'system' resolves
+        // against the phone's LIVE platform brightness:
+        // didChangePlatformBrightness above setStates this state,
+        // so a phone flip re-resolves here without a restart.
+        final brightness = BtThemeChoice.resolveBrightness(
+          choice,
+          WidgetsBinding.instance.platformDispatcher.platformBrightness,
+        );
         BttColors.applyVariant(variant, brightness: brightness);
         return MaterialApp(
           title: 'Btmus',
           debugShowCheckedModeBanner: false,
+          navigatorKey: _navigatorKey,
           navigatorObservers: [_chromeObserver],
           theme: BttTheme.buildTheme(
             variant: variant,
@@ -117,10 +243,24 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
                 final coverColour = ref.watch(coverColourProvider).value;
                 // Sea follows the CHOSEN brightness (item 18), so light
                 // choice gets the pale sea even on a dark-mode phone.
-                return Stack(
+                // Status-bar glyphs oppose the field too: dark icons
+                // on the pale fluid, light icons on the deep fluid.
+                return AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: brightness == Brightness.light
+                      ? SystemUiOverlayStyle.dark
+                      : SystemUiOverlayStyle.light,
+                  child: Stack(
                   children: [
-                    const Positioned.fill(
-                      child: ColoredBox(color: Color(0xFF052138)),
+                    Positioned.fill(
+                      child: ColoredBox(
+                        // Field floor under the sea: deep-sea in
+                        // dark, the pale in-between base in light
+                        // (lightTokensFor bgObsidian) — never
+                        // basic black/white.
+                        color: brightness == Brightness.light
+                            ? const Color(0xFF84A7C0)
+                            : const Color(0xFF052138),
+                      ),
                     ),
                     Positioned.fill(
                       child: LivingSea(
@@ -129,6 +269,18 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
                         hasCurrentTrack: track != null,
                         playing: playing,
                         brightness: brightness,
+                      ),
+                    ),
+                    // Item 7 (Ahmed 2026-12-27): the cover wash is a
+                    // FULL-SCREEN shell layer, same field behind the
+                    // header lockup, moon/RAM and the content. It used
+                    // to live inside each tab screen below the shell's
+                    // header clearance, so its top edge was a hard
+                    // two-colour split passing through "Taboubi Ahmed".
+                    // Colours unchanged — only where the field starts.
+                    Positioned.fill(
+                      child: RepaintBoundary(
+                        child: CoverWash(track: track),
                       ),
                     ),
                     // NO clearance padding here: padding the Navigator
@@ -185,6 +337,7 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
                         ),
                       ),
                   ],
+                  ),
                 );
               },
             );
@@ -192,6 +345,95 @@ class _BttMusicAppState extends ConsumerState<BttMusicApp>
           home: const DeepLinkBootstrap(child: AppShell()),
         );
       },
+    );
+  }
+}
+
+/// Item 12 launch choice, shown instead of the shell when the
+/// previous launch never finished starting. Honest wording: iOS
+/// does not tell the app why the last launch died, so this never
+/// claims a certain memory kill. BT oily: deep field, ivory text,
+/// blue primary / red secondary oil pills, no white board.
+class LaunchChoiceScreen extends StatelessWidget {
+  const LaunchChoiceScreen({
+    super.key,
+    required this.onLaunchMinimal,
+    required this.onLaunchNormally,
+  });
+
+  final VoidCallback onLaunchMinimal;
+  final VoidCallback onLaunchNormally;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF052138),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(28, 32, 28, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Spacer(),
+              const Text(
+                'BTmus did not finish starting last time',
+                style: TextStyle(
+                  color: Color(0xFFFAF9F5),
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  height: 1.2,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'It may have run out of memory, or it may have been '
+                'closed while starting — iOS does not tell BTmus which. '
+                'Minimal experience uses much less animation and memory. '
+                'You can change it any time in Settings.',
+                style: TextStyle(
+                  color: Color(0xFFD8E4EC),
+                  fontSize: 15.5,
+                  height: 1.5,
+                ),
+              ),
+              const Spacer(),
+              FilledButton(
+                onPressed: onLaunchMinimal,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF084A78),
+                  foregroundColor: const Color(0xFFFAF9F5),
+                  minimumSize: const Size.fromHeight(58),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                child: const Text(
+                  'Launch in Minimal experience',
+                  style: TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: onLaunchNormally,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFFAF9F5),
+                  side: const BorderSide(color: Color(0xFF8B192E), width: 1.6),
+                  minimumSize: const Size.fromHeight(54),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                child: const Text(
+                  'Launch normally',
+                  style: TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -269,6 +511,13 @@ class DeepLinkBootstrap extends ConsumerStatefulWidget {
 
 class _DeepLinkBootstrapState extends ConsumerState<DeepLinkBootstrap>
     with WidgetsBindingObserver {
+  /// Item 11: one shared-inbox import at a time (cold launch + resume
+  /// can race), and a file that failed this session is not retried or
+  /// re-reported on every foreground — it stays in the inbox and is
+  /// tried again next launch.
+  bool _importingSharedInbox = false;
+  final Set<String> _sharedInboxFailedThisSession = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -289,59 +538,107 @@ class _DeepLinkBootstrapState extends ConsumerState<DeepLinkBootstrap>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 4.2: a file shared while Btmus was already open lands in the App
+    // A file shared while BTmus was already open lands in the App
     // Group inbox when the app comes back to the foreground.
     if (state == AppLifecycleState.resumed) {
       unawaited(_importSharedInbox());
     }
   }
 
-  /// Imports audio files the Share Extension dropped into the App Group
-  /// inbox (group.com.ahmed.btmu/share_inbox). Each goes through the
-  /// normal LibraryRepository.importFile path (magic bytes, SHA-256
-  /// dedup, artwork). Successfully imported or duplicate files are
-  /// removed from the inbox; failures stay for the next attempt.
+  /// Imports files the Share Extension dropped into the App Group
+  /// inbox (group.com.ahmed.btmu/share_inbox), item 11:
+  ///
+  /// * audio (mp3/m4a/wav/flac/ogg/opus/aac) → Library through the
+  ///   normal LibraryRepository path (magic bytes, SHA-256 dedup,
+  ///   native metadata/artwork);
+  /// * video (mov/mp4/m4v) → Videos through VideoRepository (its own
+  ///   SHA-256 dedup) — never as an m4a audio track;
+  /// * anything else → left in the inbox, failure reported.
+  ///
+  /// An inbox file is deleted ONLY after a successful import or a
+  /// proven duplicate. Failures stay for the next launch and are
+  /// surfaced in one summary snackbar, never swallowed silently.
   Future<void> _importSharedInbox() async {
+    if (_importingSharedInbox) return;
+    _importingSharedInbox = true;
     try {
       final bridge = ref.read(nativeBridgeProvider);
       final paths = await bridge.sharedInboxPaths();
       if (paths.isEmpty) return;
-      final repo = ref.read(libraryRepositoryProvider);
-      var imported = 0;
-      var handled = 0;
+      var importedAudio = 0;
+      var importedVideo = 0;
+      var duplicates = 0;
+      final failures = <String>[];
       for (final path in paths) {
+        if (_sharedInboxFailedThisSession.contains(path)) continue;
         final file = File(path);
         if (!await file.exists()) continue;
+        final originalName = sharedInboxOriginalName(path);
         try {
-          final base = path.split(Platform.pathSeparator).last;
-          final name =
-              base.contains('-') ? base.substring(base.indexOf('-') + 1) : base;
-          final dot = name.lastIndexOf('.');
-          final rawTitle = dot > 0 ? name.substring(0, dot) : name;
-          await repo.importFileIntoLibrary(
-            sourceFile: file,
-            rawTitle: rawTitle,
-            sourceProvider: 'share_extension',
-            deleteSourceAfterCopy: true,
-          );
-          imported++;
-          handled++;
-        } on DuplicateTrackFailure {
-          // Already in the library: drop the shared copy.
-          if (await file.exists()) await file.delete();
-          handled++;
-        } catch (_) {
-          // Unreadable/not audio: leave it, another share can retry.
+          switch (sharedInboxKindFor(path)) {
+            case SharedInboxKind.audio:
+              try {
+                await ref.read(libraryRepositoryProvider).importFileIntoLibrary(
+                      sourceFile: file,
+                      rawTitle: sharedInboxTitle(path),
+                      sourceProvider: 'share_extension',
+                      // Deletes the inbox copy only after the library
+                      // copy exists (or on proven duplicate, inside
+                      // importFile); a validation failure leaves it.
+                      deleteSourceAfterCopy: true,
+                    );
+                importedAudio++;
+              } on DuplicateTrackFailure {
+                if (await file.exists()) await file.delete();
+                duplicates++;
+              }
+            case SharedInboxKind.video:
+              final result = await ref.read(videoRepositoryProvider).importFile(
+                    sourceFile: file,
+                    originalFileName: originalName,
+                  );
+              // VideoRepository never deletes the source; the inbox
+              // copy goes only now that the video is stored (or was
+              // already stored, proven by SHA-256).
+              if (await file.exists()) await file.delete();
+              switch (result) {
+                case VideoImported():
+                  importedVideo++;
+                case VideoDuplicate():
+                  duplicates++;
+              }
+            case SharedInboxKind.unsupported:
+              throw StateError(
+                '"$originalName" is not an audio file or video BTmus '
+                'can import',
+              );
+          }
+        } catch (e) {
+          _sharedInboxFailedThisSession.add(path);
+          failures.add('$originalName: $e');
         }
       }
-      if (handled > 0) {
+      if (importedAudio > 0 || duplicates > 0) {
         ref.invalidate(libraryTracksProvider);
-        if (mounted && imported > 0) {
-          // Quiet: the library updates itself; no snackbar over playback.
-        }
+      }
+      if (importedVideo > 0 || duplicates > 0) {
+        ref.invalidate(videosProvider);
+      }
+      final summary = sharedInboxSummary(
+        importedAudio: importedAudio,
+        importedVideo: importedVideo,
+        duplicates: duplicates,
+        failures: failures,
+      );
+      if (summary != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(summary)),
+        );
       }
     } catch (_) {
       // App Group / channel unavailable (tests, Android): nothing to do.
+    } finally {
+      _importingSharedInbox = false;
     }
   }
 
@@ -475,7 +772,8 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _folding.reducedMotion = MediaQuery.disableAnimationsOf(context);
+    _folding.reducedMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
   }
 
   @override
@@ -506,6 +804,9 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   Widget build(BuildContext context) {
+    // Re-read every build so toggling Minimal applies at once.
+    _folding.reducedMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final tabIdx =
         ref.watch(currentTabIndexProvider).clamp(0, _screens.length - 1);
     final songPlaying = ref.watch(isPlayingProvider).value ?? false;
@@ -529,15 +830,27 @@ class _AppShellState extends ConsumerState<AppShell>
                 noteScrollNotification(n);
                 return handleFoldingBarScroll(_folding, n);
               },
-              child: Padding(
-                // Melted-header clearance for tab screens only:
-                // logo 40 + byline ~12 ends ~58 below safe top.
-                padding: EdgeInsets.only(
-                    top: MediaQuery.paddingOf(context).top + 58),
-                child: IndexedStack(
-                  index: tabIdx,
-                  children: _screens,
-                ),
+              // Item 7 (Ahmed 2026-12-27): NO top board/bar and no
+              // reserved header clearance — it ate screen space and
+              // its edge cut through "Taboubi Ahmed". Tab screens
+              // fill the whole height and scroll BENEATH the floating
+              // pinned logo + moon/RAM; each screen's own scroll
+              // padding only sets where content starts, then it
+              // travels under the soft header fade.
+              // Minimal experience (item 12): only the selected tab
+              // screen is mounted — the other three (lists, covers,
+              // controllers) leave memory entirely. Tradeoff, stated
+              // in Settings: tab scroll/state resets in Minimal.
+              child: IndexedStack(
+                index: tabIdx,
+                children: BtResourceMode.low.value
+                    ? [
+                        for (var i = 0; i < _screens.length; i++)
+                          i == tabIdx
+                              ? _screens[i]
+                              : const SizedBox.shrink(),
+                      ]
+                    : _screens,
               ),
             ),
             // Mini-player + folding bar, one controller. Both stay inside

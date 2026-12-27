@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:btmu/app/btt_page_route.dart';
 import 'package:btmu/app/providers/app_providers.dart';
+import 'package:btmu/app/theme/btt_theme.dart';
 import 'package:btmu/core/networking/safe_url.dart';
 import 'package:btmu/data/repositories/library_repository.dart';
 import 'package:btmu/data/repositories/video_repository.dart';
@@ -98,12 +99,13 @@ class _PlaylistImportScreenState extends ConsumerState<PlaylistImportScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Color(0xFFFAF9F5)),
+        iconTheme: IconThemeData(color: BttColors.textPrimary),
       ),
       body: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -126,17 +128,17 @@ class _PlaylistImportScreenState extends ConsumerState<PlaylistImportScreen> {
                   controller: _link,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  style: const TextStyle(color: Color(0xFFFAF9F5)),
-                  decoration: const InputDecoration(
+                  style: TextStyle(color: BttColors.textPrimary),
+                  decoration: InputDecoration(
                     labelText: 'Playlist link',
-                    labelStyle: TextStyle(color: Color(0xA8FAF9F5)),
+                    labelStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.66)),
                     hintText: 'https://…/playlist.m3u8',
-                    hintStyle: TextStyle(color: Color(0x66FAF9F5)),
+                    hintStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.40)),
                     enabledBorder: UnderlineInputBorder(
-                      borderSide: BorderSide(color: Color(0x40FAF9F5)),
+                      borderSide: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.25)),
                     ),
                     focusedBorder: UnderlineInputBorder(
-                      borderSide: BorderSide(color: Color(0xFFFAF9F5)),
+                      borderSide: BorderSide(color: BttColors.textPrimary),
                     ),
                   ),
                   onSubmitted: (_) => _loadLink(),
@@ -160,8 +162,8 @@ class _PlaylistImportScreenState extends ConsumerState<PlaylistImportScreen> {
                   icon: const Icon(Icons.folder_open_rounded),
                   label: const Text('Browse playlist file'),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFFAF9F5),
-                    side: const BorderSide(color: Color(0x40FAF9F5)),
+                    foregroundColor: BttColors.textPrimary,
+                    side: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.25)),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(18),
@@ -430,6 +432,7 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final playlist = widget.playlist;
     final isStream = playlist.kind == PlaylistKind.hlsMaster ||
         playlist.kind == PlaylistKind.hlsMedia;
@@ -438,7 +441,7 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Color(0xFFFAF9F5)),
+        iconTheme: IconThemeData(color: BttColors.textPrimary),
       ),
       body: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -472,17 +475,17 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
             TextField(
               controller: _search,
               onChanged: (_) => setState(() {}),
-              style: const TextStyle(color: Color(0xFFFAF9F5)),
-              decoration: const InputDecoration(
+              style: TextStyle(color: BttColors.textPrimary),
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search_rounded,
-                    color: Color(0xA8FAF9F5)),
+                    color: BttColors.textPrimary.withValues(alpha: 0.66)),
                 hintText: 'Search entries',
-                hintStyle: TextStyle(color: Color(0x66FAF9F5)),
+                hintStyle: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.40)),
                 enabledBorder: UnderlineInputBorder(
-                  borderSide: BorderSide(color: Color(0x40FAF9F5)),
+                  borderSide: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.25)),
                 ),
                 focusedBorder: UnderlineInputBorder(
-                  borderSide: BorderSide(color: Color(0xFFFAF9F5)),
+                  borderSide: BorderSide(color: BttColors.textPrimary),
                 ),
               ),
             ),
@@ -503,11 +506,11 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
             const SizedBox(height: 16),
             for (final entry in _visible.take(300)) _entryCard(entry),
             if (_visible.length > 300)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 12),
                 child: Text(
                   'Showing first 300 — search or pick a group.',
-                  style: TextStyle(color: Color(0xA8FAF9F5)),
+                  style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.66)),
                 ),
               ),
           ],
@@ -524,12 +527,12 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
       labelStyle: TextStyle(
         color: selected
             ? const Color(0xFF141413)
-            : const Color(0xFFFAF9F5),
+            : BttColors.textPrimary,
         fontWeight: FontWeight.w700,
       ),
-      backgroundColor: const Color(0x1CFAF9F5),
+      backgroundColor: BttColors.textPrimary.withValues(alpha: 0.11),
       selectedColor: const Color(0xFFFAF9F5),
-      side: const BorderSide(color: Color(0x40FAF9F5)),
+      side: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.25)),
       showCheckmark: false,
     );
   }
@@ -548,13 +551,13 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
                 playlist.isLive
                     ? Icons.sensors_rounded
                     : Icons.play_circle_rounded,
-                color: const Color(0xFFFAF9F5),
+                color: BttColors.textPrimary,
               ),
               const SizedBox(width: 10),
               Text(
                 playlist.isLive ? 'LIVE' : 'VOD',
-                style: const TextStyle(
-                  color: Color(0xFFFAF9F5),
+                style: TextStyle(
+                  color: BttColors.textPrimary,
                   letterSpacing: 2.2,
                   fontWeight: FontWeight.w700,
                 ),
@@ -601,8 +604,8 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
               icon: const Icon(Icons.download_rounded),
               label: const Text('Download (assembled .ts)'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFFAF9F5),
-                side: const BorderSide(color: Color(0x40FAF9F5)),
+                foregroundColor: BttColors.textPrimary,
+                side: BorderSide(color: BttColors.textPrimary.withValues(alpha: 0.25)),
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(18),
@@ -641,6 +644,7 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
                   : Image.network(
                       logo.toString(),
                       cacheWidth: 104,
+                      cacheHeight: 104,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => const ColoredBox(
                         color: Color(0xFF06384D),
@@ -654,8 +658,8 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
             entry.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Color(0xFFFAF9F5),
+            style: TextStyle(
+              color: BttColors.textPrimary,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -671,21 +675,21 @@ class _PlaylistBrowseScreenState extends ConsumerState<PlaylistBrowseScreen> {
                         ? 'Video'
                         : 'Audio',
             ].join(' · '),
-            style: const TextStyle(color: Color(0xA8FAF9F5)),
+            style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.66)),
           ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                icon: const Icon(Icons.play_arrow_rounded,
-                    color: Color(0xFFFAF9F5)),
+                icon: Icon(Icons.play_arrow_rounded,
+                    color: BttColors.textPrimary),
                 tooltip: 'Play',
                 onPressed: () => _play(entry),
               ),
               if (!knownLive && !knownDrm)
                 IconButton(
-                  icon: const Icon(Icons.download_rounded,
-                      color: Color(0xFFFAF9F5)),
+                  icon: Icon(Icons.download_rounded,
+                      color: BttColors.textPrimary),
                   tooltip: 'Download if not live',
                   onPressed: () => _download(entry),
                 ),

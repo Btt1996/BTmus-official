@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers/app_providers.dart';
+import '../../app/theme/btt_theme.dart';
 import '../provider/provider_store.dart';
 import 'mod_models.dart';
 import 'mod_package.dart';
@@ -38,6 +39,12 @@ class _ModsScreenState extends ConsumerState<ModsScreen> {
   void initState() {
     super.initState();
     _init();
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -81,10 +88,16 @@ class _ModsScreenState extends ConsumerState<ModsScreen> {
         final picked = await FilePicker.platform.pickFiles(
           type: FileType.custom,
           allowedExtensions: const ['zip', 'btmusmod'],
-          withData: true,
+          // Item 12: never let the picker load a huge zip into RAM
+          // before we can refuse it.
+          withData: false,
         );
         final file = picked?.files.firstOrNull;
         if (file == null) return;
+        if (file.size > 25 * 1024 * 1024) {
+          throw const ModException(
+              'That mod file is over 25 MB — too large to open safely.');
+        }
         final bytes = file.bytes ??
             (file.path == null ? null : await File(file.path!).readAsBytes());
         if (bytes == null) throw const ModException('Could not read that file.');
@@ -103,6 +116,7 @@ class _ModsScreenState extends ConsumerState<ModsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final preview = _preview;
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -114,13 +128,13 @@ class _ModsScreenState extends ConsumerState<ModsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(22, 4, 22, 140),
         children: [
-          const Text(
+          Text(
             'Major modifications, like a custom update: a full UI redesign '
             '(palette, shape and density), new sea colours, new import '
             'addons, new screens. Paste a GitHub repo or pick a zip. You '
             'see exactly what it changes and what it can access before '
             'anything installs.',
-            style: TextStyle(color: Color(0xA8FAF9F5), height: 1.45),
+            style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.66), height: 1.45),
           ),
           const SizedBox(height: 18),
           TextField(
@@ -175,15 +189,15 @@ class _ModsScreenState extends ConsumerState<ModsScreen> {
               }),
             ),
           ]),
-          const Text(
+          Text(
             'Safe mode disables every mod. Your library and player '
             'never depend on a mod.',
-            style: TextStyle(color: Color(0x99FAF9F5), fontSize: 13),
+            style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.60), fontSize: 13),
           ),
           const SizedBox(height: 14),
           if (_mods.isEmpty)
-            const Text('No modifications yet.',
-                style: TextStyle(color: Color(0x99FAF9F5))),
+            Text('No modifications yet.',
+                style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.60))),
           for (final mod in _mods)
             _ModTile(
               mod: mod,
@@ -218,14 +232,14 @@ class _ModsScreenState extends ConsumerState<ModsScreen> {
               ),
           ],
           const SizedBox(height: 26),
-          const Text(
+          Text(
             'Honest boundary: mods run inside Btmus through its '
             'extension API (declarative modules only, declared hosts only, '
             'no tokens or arbitrary files). Scripted mods are not '
             'supported in Btmus 4.2 — the JavaScript engine was removed. '
             'A full Btmus fork is a new app and needs its own IPA/APK '
             'install.',
-            style: TextStyle(color: Color(0x80FAF9F5), fontSize: 12.5, height: 1.45),
+            style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.50), fontSize: 12.5, height: 1.45),
           ),
         ],
       ),
@@ -240,13 +254,14 @@ class _PreviewCard extends StatelessWidget {
   final VoidCallback onCancel;
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     final m = preview.manifest;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0x2EFAF9F5),
+        color: BttColors.textPrimary.withValues(alpha: 0.18),
         borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: const Color(0x2EFAF9F5)),
+        border: Border.all(color: BttColors.textPrimary.withValues(alpha: 0.18)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(m.name,
@@ -254,7 +269,7 @@ class _PreviewCard extends StatelessWidget {
         const SizedBox(height: 4),
         Text('by ${m.author} · v${m.version} · ${preview.source}'
             '${preview.commit == null ? '' : ' @ ${preview.commit!.substring(0, 7)}'}',
-            style: const TextStyle(color: Color(0xA8FAF9F5))),
+            style: TextStyle(color: BttColors.textPrimary.withValues(alpha: 0.66))),
         if (m.description.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(m.description, style: const TextStyle(height: 1.4)),
@@ -301,6 +316,7 @@ class _ModTile extends StatelessWidget {
   final VoidCallback onRemove;
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Opacity(
       opacity: dimmed ? 0.45 : 1,
       child: ListTile(
@@ -332,6 +348,7 @@ class ModCustomScreen extends StatelessWidget {
   final ModScreenDef def;
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild on theme flip (fix 3)
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(

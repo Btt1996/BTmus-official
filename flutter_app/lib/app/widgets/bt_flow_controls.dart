@@ -25,6 +25,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/theme/bt_flow_tokens.dart';
 
 const _flowDuration = Duration(milliseconds: 260);
@@ -193,7 +194,8 @@ class _BtFlowSurfaceState extends State<_BtFlowSurface>
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onPressed != null;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final duration = reduceMotion ? Duration.zero : _flowDuration;
     final sweepDuration = reduceMotion ? Duration.zero : _sweepDuration;
     final active = enabled && pressed;
@@ -375,7 +377,8 @@ class _FlowIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     return AnimatedScale(
       scale: pressed && !reduceMotion ? 0.86 : 1.0,
       duration: reduceMotion ? Duration.zero : _flowDuration,
@@ -695,7 +698,8 @@ class BtFlowCommandButton extends StatelessWidget {
 
   Widget? _chevron(BuildContext context, Color ink) {
     if (expanded != null) {
-      final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
       return AnimatedRotation(
         turns: expanded! ? 0.5 : 0,
         duration: reduceMotion ? Duration.zero : _flowDuration,
@@ -739,7 +743,8 @@ class BtFlowSelectButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = BtFlowPalette.of(context);
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     return _BtFlowSurface(
       restGradient: palette.secondaryGradient,
       sweepGradient: palette.secondarySweepGradient,
@@ -1022,7 +1027,8 @@ class BtFlowSelectCheck extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = BtFlowPalette.of(context);
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     return Semantics(
       selected: selected,
       label: selected ? 'Selected' : 'Not selected',
@@ -1283,7 +1289,8 @@ class _BtFlowMenuButtonState<T> extends State<BtFlowMenuButton<T>>
   @override
   Widget build(BuildContext context) {
     final palette = BtFlowPalette.of(context);
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) || BtResourceMode.low.value;
     final duration = reduceMotion ? Duration.zero : _flowDuration;
     final radius = _flowRadius(_FlowShape.round, widget.size, pressed);
     return pressListener(

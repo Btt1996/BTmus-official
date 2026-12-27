@@ -9,6 +9,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 
 class ScrollLinkedItem extends StatefulWidget {
   final Widget child;
@@ -24,12 +25,41 @@ class ScrollLinkedItem extends StatefulWidget {
 
 class _ScrollLinkedItemState extends State<ScrollLinkedItem> {
   ScrollPosition? _position;
+  bool get _minimal => BtResourceMode.low.value;
   double _t = 0; // -1 top edge .. 0 centre .. 1 bottom edge
   bool _scheduled = false;
 
   @override
+  void initState() {
+    super.initState();
+    BtResourceMode.low.addListener(_onModeChanged);
+  }
+
+  void _onModeChanged() {
+    if (!mounted) return;
+    if (_minimal) {
+      _position?.removeListener(_update);
+      _position = null;
+    } else {
+      // Minimal off: re-register with the scrollable at once.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _minimal) return;
+        final pos = Scrollable.maybeOf(context)?.position;
+        if (pos != _position) {
+          _position?.removeListener(_update);
+          _position = pos;
+          _position?.addListener(_update);
+        }
+        _update();
+      });
+    }
+    setState(() {});
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_minimal) return; // no scroll listener at all in Minimal
     final pos = Scrollable.maybeOf(context)?.position;
     if (pos != _position) {
       _position?.removeListener(_update);
@@ -41,6 +71,7 @@ class _ScrollLinkedItemState extends State<ScrollLinkedItem> {
 
   @override
   void dispose() {
+    BtResourceMode.low.removeListener(_onModeChanged);
     _position?.removeListener(_update);
     super.dispose();
   }
@@ -73,6 +104,9 @@ class _ScrollLinkedItemState extends State<ScrollLinkedItem> {
 
   @override
   Widget build(BuildContext context) {
+    // Minimal experience: plain child — no per-item scroll listener,
+    // no Opacity saveLayer, no transform while scrolling.
+    if (_minimal) return widget.child;
     final a = _t.abs() * widget.strength;
     final scale = 1 - 0.045 * a;
     final opacity = 1 - 0.28 * math.pow(a, 1.5);

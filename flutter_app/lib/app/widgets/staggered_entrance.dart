@@ -18,6 +18,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:btmu/app/btt_motion.dart';
+import 'package:btmu/app/perf/resource_mode.dart';
 
 class StaggeredEntrance extends StatefulWidget {
   /// Zero-based position of this item in its list. Drives the delay
@@ -45,7 +46,9 @@ class _StaggeredEntranceState extends State<StaggeredEntrance>
   /// entrance first-build-only.
   bool _visible = false;
 
-  bool get _animates => widget.index < BttMotion.maxStaggeredItems;
+  bool get _animates =>
+      widget.index < BttMotion.maxStaggeredItems &&
+      !BtResourceMode.low.value; // Minimal: rows appear, no entrance
 
   @override
   void initState() {

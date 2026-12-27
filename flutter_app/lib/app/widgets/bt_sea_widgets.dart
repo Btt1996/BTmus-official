@@ -7,10 +7,6 @@
 // the brand header. Every colour is a [BttColors] token, so Mono answers
 // in silver and Aurora in amber without these widgets knowing.
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:btmu/data/models/track.dart';
-import 'package:btmu/app/widgets/cover_wash.dart';
-import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/theme/btt_theme.dart';
 import 'package:btmu/app/widgets/btt_logo_mark.dart';
 
@@ -56,33 +52,20 @@ RadialGradient btDiscGradient() => RadialGradient(
       stops: const [0, 0.38, 0.74, 1],
     );
 
-/// The salon atmosphere: plum-black gradient, silk and violet glows, a
-/// breath of gold light from the top, and one static grain overlay.
-/// Fixed behind the scrollable; the grain sits in its own
-/// [RepaintBoundary] and never repaints.
-class SeaBackground extends ConsumerWidget {
+/// Former per-screen atmosphere wrapper. The sea + cover wash are
+/// full-screen shell layers now (item 7); this stays as a named
+/// passthrough so screen structure is unchanged.
+class SeaBackground extends StatelessWidget {
   final Widget child;
   const SeaBackground({super.key, required this.child});
 
-  // The living sea is in the shell; this adds the cover's colour over it.
+  // Item 7 (Ahmed 2026-12-27): the living sea AND the cover wash are
+  // full-screen shell layers (app.dart), one continuous field behind
+  // header and content. This wrapper must NOT paint its own wash:
+  // a wash starting at the screen's top drew a hard two-colour
+  // edge through "Taboubi Ahmed" (Ahmed screenshot 2026-12-27).
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final handler = ref.watch(audioHandlerProvider);
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        Positioned.fill(
-          child: StreamBuilder<Track?>(
-            stream: handler.currentTrackStream,
-            initialData: handler.currentTrack,
-            builder: (_, snap) =>
-                RepaintBoundary(child: CoverWash(track: snap.data)),
-          ),
-        ),
-        child,
-      ],
-    );
-  }
+  Widget build(BuildContext context) => child;
 }
 
 /// One fine deterministic grain. A seeded LCG lays the same specks every
@@ -321,7 +304,13 @@ class BtDisc extends StatelessWidget {
               color: Color(0x4D07030E), blurRadius: 14, offset: Offset(0, 6)),
         ],
       ),
-      child: Icon(icon, size: size * 0.44, color: const Color(0xFF2A1608)),
+      // Fix 3: the disc gradient is champagne in dark, deep blue
+      // in light — glyph opposes it in both.
+      child: Icon(icon,
+          size: size * 0.44,
+          color: BttColors.isLight
+              ? const Color(0xFFFAF9F5)
+              : const Color(0xFF2A1608)),
     );
     final tappable = onTap == null
         ? disc
