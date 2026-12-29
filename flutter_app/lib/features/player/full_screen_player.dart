@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
@@ -13,6 +14,8 @@ import 'package:btmu/app/perf/resource_mode.dart';
 import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/theme/bt_flow_tokens.dart';
 import 'package:btmu/app/theme/btt_theme.dart';
+import 'package:btmu/app/theme/btt_theme_variant.dart';
+import 'package:btmu/app/sea/cover_colour.dart';
 import 'package:btmu/app/widgets/bt_controls_family.dart';
 import 'package:btmu/app/widgets/btt_artwork.dart';
 import 'package:btmu/app/widgets/bt_sea_widgets.dart';
@@ -62,6 +65,44 @@ class FullScreenPlayer extends ConsumerStatefulWidget {
 class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
     with TickerProviderStateMixin {
   _PlayerTab _tab = _PlayerTab.player;
+
+  /// Amber Core (4.4.0): true only under that theme; every other
+  /// theme renders the player exactly as before.
+  bool _amber = false;
+
+  /// Amber seek: circle only while scrubbing.
+  bool _scrubbing = false;
+
+  /// Amber cover two-colour pair for seek blend + symbol tint.
+  String? _pairTrackId;
+  (Color, Color)? _coverPair;
+
+  void _loadCoverPair(Track track) {
+    if (_pairTrackId == track.id) return;
+    _pairTrackId = track.id;
+    _coverPair = null;
+    CoverColourPairCache.instance
+        .pairFor(
+            trackId: track.id,
+            artworkPath: track.artworkPath,
+            artworkUrl: track.artworkUrl)
+        .then((pair) {
+      if (!mounted || _pairTrackId != track.id || pair == null) return;
+      setState(() {
+        _coverPair = (
+          Color.fromARGB(255, pair.$1.r, pair.$1.g, pair.$1.b),
+          Color.fromARGB(255, pair.$2.r, pair.$2.g, pair.$2.b),
+        );
+      });
+    });
+  }
+
+  /// Artwork-tinted grey for Amber symbols: cover colour softened
+  /// toward warm grey, never pure white.
+  Color get _amberTint {
+    final base = _coverPair?.$1 ?? const Color(0xFF8B192E);
+    return Color.lerp(base, const Color(0xFFCFC4C9), 0.62)!;
+  }
 
   /// 4.3.1 item 2 (Like did nothing): the player track comes from
   /// handler.currentTrackStream, which toggleFavorite never updates,
@@ -345,6 +386,7 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
 
   @override
   Widget build(BuildContext context) {
+    _amber = ref.watch(themeVariantProvider) == BttThemeVariant.amberCore;
     final handler = ref.watch(audioHandlerProvider);
     final audioSettings = ref.watch(audioSettingsProvider);
 
@@ -426,6 +468,7 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
           if (track == null) {
             return const Center(child: Text('No track selected'));
           }
+          if (_amber) _loadCoverPair(track);
 
           return StreamBuilder<PlaybackState>(
             stream: handler.playbackState,
@@ -451,11 +494,14 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                 child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  BttArtworkRoom(
-                    artworkPath: track.artworkPath,
-                    artworkUrl: track.artworkUrl,
-                    seed: track.id,
-                  ),
+                  if (_amber)
+                    _AmberCoverBackground(track: track, pair: _coverPair)
+                  else
+                    BttArtworkRoom(
+                      artworkPath: track.artworkPath,
+                      artworkUrl: track.artworkUrl,
+                      seed: track.id,
+                    ),
                   Padding(
                     // Fix 1: handle + Close (left, under the time) +
                     // More (right, under the battery) sit fully
@@ -490,7 +536,20 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                               const SizedBox(height: 10),
                               Row(
                                 children: [
-                                  BtOilButton(
+                                  if (_amber)
+                                    IconButton(
+                                      key: const ValueKey(
+                                          'player-close-button'),
+                                      tooltip: 'Close player',
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(),
+                                      icon: Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          size: 27,
+                                          color: _amberTint),
+                                    )
+                                  else
+                                    BtOilButton(
                                     spec: BtOilSpec.topChevron,
                                     size: 44,
                                     semanticLabel: 'Close player',
@@ -530,7 +589,21 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                                   // button. Everything not visible in
                                   // the volume row lives behind these
                                   // three dots (oil sheet, 'More').
-                                  BtOilButton(
+                                  if (_amber)
+                                    IconButton(
+                                      key: const ValueKey(
+                                          'player-more-button'),
+                                      tooltip: 'More',
+                                      onPressed: () => _showOptionsPanel(
+                                          context,
+                                          handler,
+                                          track,
+                                          audioSettings),
+                                      icon: Icon(Icons.more_horiz_rounded,
+                                          size: 24, color: _amberTint),
+                                    )
+                                  else
+                                    BtOilButton(
                                     key: const ValueKey('player-more-button'),
                                     spec: BtOilSpec.topMore,
                                     size: 44,
@@ -557,8 +630,10 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                               child: Column(
                                 children: [
                                   Expanded(
-                                    child: Center(
-                                        child: _buildArtwork(track)),
+                                    child: _amber
+                                        ? const SizedBox.expand()
+                                        : Center(
+                                            child: _buildArtwork(track)),
                                   ),
                                   const SizedBox(height: 10),
                                   _buildTitle(context, track, playing, handler),
@@ -753,7 +828,34 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
               ),
             ),
             const SizedBox(width: 12),
-            BtOilButton(
+            if (_amber)
+              IconButton(
+                key: const ValueKey('player-like-button'),
+                tooltip: liked ? 'Remove favourite' : 'Favourite',
+                onPressed: () =>
+                    unawaited(_toggleFavourite(context, handler, track, liked)),
+                icon: liked
+                    ? ShaderMask(
+                        key: const ValueKey('heart-liked'),
+                        shaderCallback: (rect) => const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xFFFBBF24),
+                            Color(0xFF8B192E),
+                            Color(0xFF0E5478),
+                          ],
+                        ).createShader(rect),
+                        child: const Icon(Icons.favorite_rounded,
+                            size: 26, color: Colors.white),
+                      )
+                    : Icon(Icons.favorite_border_rounded,
+                        key: const ValueKey('heart-unliked'),
+                        size: 25,
+                        color: _amberTint),
+              )
+            else
+              BtOilButton(
               key: const ValueKey('player-like-button'),
               spec: BtOilSpec.likeRed,
               size: 48,
@@ -872,6 +974,7 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
           height: 58,
           child: CustomPaint(
             painter: _VolumeRingPainter(
+              amber: _amber,
               percent: percent,
               trackColor:
                   BttColors.textPrimary.withValues(alpha: 0.18),
@@ -884,7 +987,7 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                         ? Icons.volume_down_rounded
                         : Icons.volume_up_rounded,
                 size: 27,
-                color: BttColors.textPrimary,
+                color: _amber ? Colors.white : BttColors.textPrimary,
               ),
             ),
           ),
@@ -1014,6 +1117,38 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
   /// Lyrics deep-sea blue — see BtOilSpec.lyrics).
   Widget _buildActionRow(
       BuildContext context, Track track, AudioSettings settings) {
+    if (_amber) {
+      Widget sym(String key, IconData icon, String label, VoidCallback onTap,
+              {VoidCallback? onHold}) =>
+          GestureDetector(
+            onLongPress: onHold,
+            child: IconButton(
+              key: ValueKey(key),
+              tooltip: label,
+              onPressed: onTap,
+              icon: Icon(icon, size: 23, color: _amberTint),
+            ),
+          );
+      return Row(
+        children: [
+          _buildVolumeRing(context, settings),
+          const Spacer(),
+          sym('player-queue-button', Icons.queue_music_rounded, 'Queue',
+              () => showUpNextSheet(context)),
+          sym(
+              'player-equalizer-button',
+              Icons.tune_rounded,
+              'Equalizer',
+              () => Navigator.of(context).push(BttPageRoute<void>(
+                  builder: (_) => const AudioSettingsScreen()))),
+          sym('player-scan-button', Icons.gps_fixed_rounded, 'Scan data',
+              () => showScanDataSheet(context, ref, track),
+              onHold: () => _showSongData(context, track)),
+          sym('player-lyrics-button', Icons.music_note_rounded, 'Lyrics',
+              () => setState(() => _tab = _PlayerTab.lyrics)),
+        ],
+      );
+    }
     const ivory = Color(0xFFFAF9F5);
     Widget symbolButton({
       required String key,
@@ -1571,15 +1706,22 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                             width: trackWidth,
                             height: trackHeight,
                             decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [
-                                  Color(0xFF2E86C1),
-                                  BtFlowColors.blueBase,
-                                  BtFlowColors.crimsonBright,
-                                  Color(0xFFE5484D),
-                                ],
-                                stops: [0, 0.45, 0.8, 1],
-                              ),
+                              gradient: _amber
+                                  ? LinearGradient(colors: [
+                                      _coverPair?.$1 ??
+                                          const Color(0xFFD97706),
+                                      _coverPair?.$2 ??
+                                          const Color(0xFF17130F),
+                                    ])
+                                  : const LinearGradient(
+                                      colors: [
+                                        Color(0xFF2E86C1),
+                                        BtFlowColors.blueBase,
+                                        BtFlowColors.crimsonBright,
+                                        Color(0xFFE5484D),
+                                      ],
+                                      stops: [0, 0.45, 0.8, 1],
+                                    ),
                               borderRadius:
                                   BorderRadius.circular(trackHeight / 2),
                             ),
@@ -1600,7 +1742,9 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                         activeTrackColor: Colors.transparent,
                         inactiveTrackColor: Colors.transparent,
                         trackHeight: trackHeight,
-                        thumbShape: _OilySeekThumb(progress: progress),
+                        thumbShape: (_amber && !_scrubbing)
+                            ? SliderComponentShape.noThumb
+                            : _OilySeekThumb(progress: progress),
                         overlayShape: SliderComponentShape.noOverlay,
                       ),
                       child: Slider(
@@ -1608,6 +1752,10 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
                         value: currentMs,
                         min: 0.0,
                         max: maxMs,
+                        onChangeStart: (_) =>
+                            setState(() => _scrubbing = true),
+                        onChangeEnd: (_) =>
+                            setState(() => _scrubbing = false),
                         onChanged: (v) =>
                             handler.seek(Duration(milliseconds: v.round())),
                       ),
@@ -1653,6 +1801,104 @@ class _FullScreenPlayerState extends ConsumerState<FullScreenPlayer>
   /// faster, icon shows FF/rewind); tap still skips.
   Widget _buildTransportRow(BttAudioHandler handler, bool playing,
       double currentMs, double maxMs, String trackId) {
+    if (_amber) {
+      final tint = _amberTint;
+      const active = Color(0xFFFAF6EE);
+      Widget sym(String label, IconData icon, double size, Color color,
+              VoidCallback onTap,
+              {VoidCallback? onHoldStart, VoidCallback? onHoldEnd}) =>
+          GestureDetector(
+            onLongPressStart:
+                onHoldStart == null ? null : (_) => onHoldStart(),
+            onLongPressEnd: onHoldEnd == null ? null : (_) => onHoldEnd(),
+            child: IconButton(
+              tooltip: label,
+              onPressed: onTap,
+              icon: Icon(icon, size: size, color: color),
+            ),
+          );
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          sym(
+              'Shuffle',
+              Icons.shuffle,
+              23,
+              handler.isShuffleEnabled ? active : tint,
+              () {
+            HapticFeedback.lightImpact();
+            handler.setShuffleMode(handler.isShuffleEnabled
+                ? AudioServiceShuffleMode.none
+                : AudioServiceShuffleMode.all);
+          }),
+          sym(
+              'Previous, hold to rewind',
+              _holdDirection == -1
+                  ? Icons.fast_rewind_rounded
+                  : Icons.skip_previous_rounded,
+              31,
+              tint, () {
+            HapticFeedback.lightImpact();
+            handler.skipToPrevious();
+          },
+              onHoldStart: () =>
+                  _startHold(-1, handler, currentMs, maxMs, trackId),
+              onHoldEnd: _endHold),
+          // Only the middle play/pause keeps its oily body.
+          BtOilButton(
+            spec: BtOilSpec.bubble,
+            shape: BtOilShape.bubble,
+            size: 72,
+            playing: playing,
+            absorbShock: playing,
+            freezeInLow: false,
+            semanticLabel: playing ? 'Pause' : 'Play',
+            onTap: () {
+              HapticFeedback.lightImpact();
+              if (playing) {
+                handler.pause();
+              } else {
+                handler.play();
+              }
+            },
+            child: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 33,
+              color: const Color(0xFFFAF9F5),
+            ),
+          ),
+          sym(
+              'Next, hold to fast-forward',
+              _holdDirection == 1
+                  ? Icons.fast_forward_rounded
+                  : Icons.skip_next_rounded,
+              31,
+              tint, () {
+            HapticFeedback.lightImpact();
+            handler.skipToNext();
+          },
+              onHoldStart: () =>
+                  _startHold(1, handler, currentMs, maxMs, trackId),
+              onHoldEnd: _endHold),
+          sym(
+              'Repeat',
+              handler.repeatMode == AudioServiceRepeatMode.one
+                  ? Icons.repeat_one
+                  : Icons.repeat,
+              23,
+              handler.repeatMode != AudioServiceRepeatMode.none
+                  ? active
+                  : tint, () {
+            HapticFeedback.lightImpact();
+            handler.setRepeatMode(switch (handler.repeatMode) {
+              AudioServiceRepeatMode.none => AudioServiceRepeatMode.all,
+              AudioServiceRepeatMode.all => AudioServiceRepeatMode.one,
+              _ => AudioServiceRepeatMode.none,
+            });
+          }),
+        ],
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         // Preview proportions 54/66/76/66/54, scaled to fit narrow
@@ -1875,14 +2121,62 @@ class _OilySeekThumb extends SliderComponentShape {
 /// white start stays readable in light mode. Boost 100–300% adds a
 /// second inner lap in bright red (arc = boost part / 200%).
 class _VolumeRingPainter extends CustomPainter {
-  _VolumeRingPainter({required this.percent, required this.trackColor});
+  _VolumeRingPainter(
+      {required this.percent, required this.trackColor, this.amber = false});
   final int percent;
   final Color trackColor;
+
+  /// Amber Core: exactly Ahmed's screenshot — black disc, thick
+  /// red outer ring (0-100%), thick red inner ring (100-300%).
+  final bool amber;
 
   @override
   void paint(Canvas canvas, Size size) {
     final centre = Offset(size.width / 2, size.height / 2);
     final outerR = size.shortestSide / 2 - 3;
+    if (amber) {
+      canvas.drawCircle(centre, outerR + 1, Paint()..color = Colors.black);
+      const red = Color(0xFFE5484D);
+      final faint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..color = red.withValues(alpha: 0.22);
+      canvas.drawCircle(centre, outerR, faint);
+      canvas.drawCircle(
+          centre,
+          outerR - 8,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 4
+            ..color = red.withValues(alpha: 0.22));
+      final plainA = (percent.clamp(0, 100)) / 100.0;
+      if (plainA > 0) {
+        canvas.drawArc(
+            Rect.fromCircle(center: centre, radius: outerR),
+            -math.pi / 2,
+            plainA * 2 * math.pi,
+            false,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 5
+              ..strokeCap = StrokeCap.round
+              ..color = red);
+      }
+      if (percent > 100) {
+        final boostA = ((percent - 100).clamp(0, 200)) / 200.0;
+        canvas.drawArc(
+            Rect.fromCircle(center: centre, radius: outerR - 8),
+            -math.pi / 2,
+            boostA * 2 * math.pi,
+            false,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 4
+              ..strokeCap = StrokeCap.round
+              ..color = red);
+      }
+      return;
+    }
     final track = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 5
@@ -1925,5 +2219,7 @@ class _VolumeRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_VolumeRingPainter old) =>
-      old.percent != percent || old.trackColor != trackColor;
+      old.percent != percent ||
+      old.trackColor != trackColor ||
+      old.amber != amber;
 }

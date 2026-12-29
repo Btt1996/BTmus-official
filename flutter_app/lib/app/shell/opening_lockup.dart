@@ -29,10 +29,11 @@ import 'package:path_provider/path_provider.dart';
 /// of the row and STAYS static forever (logo ~84 wide with
 /// "Taboubi Ahmed" small beneath it, exactly the logo's width).
 ///
-/// Top-right: THREE separate drawn mode buttons — sun = light,
-/// moon = dark, half-filled circle = custom (system) — wired to
-/// [BtThemeChoice.setChoice] and persisted there, the selected one
-/// on a filled oily disc; beside them the RAM chip showing live
+/// Top-right: ONE drawn mode button (Ahmed 2026-12-29, all themes)
+/// showing only the current symbol — sun = light, moon = dark,
+/// half-filled circle = system — press to cycle Light -> Dark ->
+/// System, wired to [BtThemeChoice.cycle] and persisted there;
+/// beside it the RAM chip showing live
 /// memory use, refreshed every 3 s, paused in light-on-resources
 /// mode; tapping it offers clear-cache.
 class OpeningLockup extends StatefulWidget {
@@ -135,7 +136,7 @@ class _OpeningLockupState extends State<OpeningLockup> {
       navigatorKey: widget.navigatorKey,
     );
     // Reserved transparent header ROW (audit 5/6): [lockup] ...
-    // [sun][moon][custom][RAM]. No decoration at all — the sea /
+    // [mode][RAM]. No decoration at all — the sea /
     // field behind the shell Column shows through. The lockup slot
     // keeps its width during the opening glide (placeholder), so
     // the row geometry never changes when the logo lands.
@@ -312,11 +313,10 @@ class _Lockup extends StatelessWidget {
   }
 }
 
-/// Audit item 7: THREE separate mode buttons (sun = light, moon =
-/// dark, half-filled circle = custom/system) + RAM chip, top-right
-/// of the reserved header row. No container, no band; the selected
-/// mode sits on a filled oily disc, the others are muted ink.
-/// Drawn icons only.
+/// Ahmed 2026-12-29: ONE mode button + RAM chip, top-right of the
+/// reserved header row, in every theme. Only the current symbol
+/// shows; pressing cycles Light (sun) -> Dark (moon) -> System
+/// (half). No container, no band, symbol only. Drawn icons only.
 class _TopRightControls extends StatefulWidget {
   const _TopRightControls({required this.light, this.navigatorKey});
   final bool light;
@@ -392,55 +392,31 @@ class _TopRightControlsState extends State<_TopRightControls> {
     _readRss();
   }
 
-  /// One 36px mode button. Selected: filled oily disc (deep blue
-  /// flowing to crimson at the rim, BT oil family) with ivory ink;
-  /// unselected: no disc, muted ink. Symbol only on screen; the
-  /// semantic label names the mode and its selected state.
-  Widget _modeButton({
-    required String choiceValue,
-    required String keyName,
-    required String label,
-    required _ChromeIconKind kind,
-    required bool selected,
-  }) {
+  /// The one mode button: current symbol only, press to cycle
+  /// Light -> Dark -> System -> Light (BtThemeChoice.cycleOrder).
+  Widget _modeButton(String selected) {
+    final (kind, label) = switch (selected) {
+      BtThemeChoice.light => (_ChromeIconKind.sun, 'Light mode'),
+      BtThemeChoice.system => (_ChromeIconKind.system, 'System mode'),
+      _ => (_ChromeIconKind.moon, 'Dark mode'),
+    };
     return Semantics(
       button: true,
-      selected: selected,
-      label: label,
+      label: '$label. Tap to change mode',
       child: InkWell(
-        key: ValueKey(keyName),
+        key: const ValueKey('theme-mode-button'),
         onTap: () {
           HapticFeedback.selectionClick();
-          unawaited(BtThemeChoice.setChoice(choiceValue));
+          unawaited(BtThemeChoice.cycle());
         },
         customBorder: const CircleBorder(),
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: selected
-              ? const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    stops: [0, 0.62, 1],
-                    colors: [
-                      Color(0xFF14648F),
-                      Color(0xFF052138),
-                      Color(0xFF8B192E),
-                    ],
-                  ),
-                )
-              : null,
+        child: SizedBox(
+          width: 40,
+          height: 40,
           child: Center(
             child: CustomPaint(
-              size: const Size(20, 20),
-              painter: _ChromeIconPainter(
-                kind: kind,
-                color: selected
-                    ? const Color(0xFFFAF9F5)
-                    : _ink.withValues(alpha: 0.55),
-              ),
+              size: const Size(22, 22),
+              painter: _ChromeIconPainter(kind: kind, color: _ink),
             ),
           ),
         ),
@@ -463,27 +439,7 @@ class _TopRightControlsState extends State<_TopRightControls> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _modeButton(
-                choiceValue: BtThemeChoice.light,
-                keyName: 'theme-light-button',
-                label: 'Light mode',
-                kind: _ChromeIconKind.sun,
-                selected: selected == BtThemeChoice.light,
-              ),
-              _modeButton(
-                choiceValue: BtThemeChoice.dark,
-                keyName: 'theme-dark-button',
-                label: 'Dark mode',
-                kind: _ChromeIconKind.moon,
-                selected: selected == BtThemeChoice.dark,
-              ),
-              _modeButton(
-                choiceValue: BtThemeChoice.system,
-                keyName: 'theme-system-button',
-                label: 'Custom (system) mode',
-                kind: _ChromeIconKind.system,
-                selected: selected == BtThemeChoice.system,
-              ),
+              _modeButton(selected),
               const SizedBox(width: 2),
               Semantics(
                 button: true,

@@ -173,11 +173,9 @@ class CoverHsl {
 /// monochrome, in which case every opaque pixel counts and the
 /// dominant is honestly grey/black/white (the family derivation then
 /// tints it into the deep-sea hue so the sea never goes plain).
-CoverRgb? dominantFromRgba(List<int> rgba) {
+List<CoverRgb> _sortedCoverColours(List<int> rgba) {
   final int pixelCount = rgba.length ~/ 4;
-  if (pixelCount == 0) return null;
-
-  // First pass: how much of the cover is "eligible" colour?
+  if (pixelCount == 0) return const [];
   int opaque = 0;
   int eligible = 0;
   for (int i = 0; i < pixelCount; i++) {
@@ -186,10 +184,8 @@ CoverRgb? dominantFromRgba(List<int> rgba) {
     opaque++;
     if (_isEligible(rgba[o], rgba[o + 1], rgba[o + 2])) eligible++;
   }
-  if (opaque == 0) return null;
-  // Monochrome cover: too little eligible colour to trust the filter.
+  if (opaque == 0) return const [];
   final bool monochrome = eligible < math.max(8, opaque * 0.02);
-
   final Map<int, _Bucket> buckets = <int, _Bucket>{};
   for (int i = 0; i < pixelCount; i++) {
     final int o = i * 4;
@@ -208,15 +204,43 @@ CoverRgb? dominantFromRgba(List<int> rgba) {
     bucket.g += g * weight;
     bucket.b += b * weight;
   }
-  if (buckets.isEmpty) return null;
+  final sorted = buckets.values.toList()
+    ..sort((a, b) => b.weight.compareTo(a.weight));
+  return [
+    for (final bucket in sorted)
+      CoverRgb(
+        (bucket.r / bucket.weight).round().clamp(0, 255),
+        (bucket.g / bucket.weight).round().clamp(0, 255),
+        (bucket.b / bucket.weight).round().clamp(0, 255),
+      ),
+  ];
+}
 
-  _Bucket? best;
-  for (final _Bucket bucket in buckets.values) {
-    if (best == null || bucket.weight > best.weight) best = bucket;
+CoverRgb? dominantFromRgba(List<int> rgba) {
+  final colours = _sortedCoverColours(rgba);
+  return colours.isEmpty ? null : colours.first;
+}
+
+/// The cover's TWO dominant colours (Amber Core seek bar, Ahmed
+/// 2026-12-29): the strongest colour, then the strongest colour
+/// that is genuinely different from it (hue/lightness distance),
+/// so a red/black cover yields red + near-black instead of two
+/// neighbouring reds. Falls back to a darkened first colour when
+/// the cover is effectively one colour.
+(CoverRgb, CoverRgb)? twoDominantFromRgba(List<int> rgba) {
+  final colours = _sortedCoverColours(rgba);
+  if (colours.isEmpty) return null;
+  final first = colours.first;
+  for (final candidate in colours.skip(1)) {
+    final a = first.toHsl();
+    final b = candidate.toHsl();
+    var hueDiff = (a.hue - b.hue).abs();
+    if (hueDiff > 180) hueDiff = 360 - hueDiff;
+    if (hueDiff >= 28 || (a.lightness - b.lightness).abs() >= 0.28) {
+      return (first, candidate);
+    }
   }
-  final _Bucket winner = best!;
-  int channel(double sum) => (sum / winner.weight).round().clamp(0, 255);
-  return CoverRgb(channel(winner.r), channel(winner.g), channel(winner.b));
+  return (first, first.mix(const CoverRgb(0, 0, 0), 0.72));
 }
 
 bool _isEligible(int r, int g, int b) {
@@ -481,5 +505,64 @@ class CoverColourCache {
     while (_entries.length > keep) {
       _entries.remove(_entries.keys.first);
     }
+  }
+}
+
+/// Decode [file] downscaled and return its two dominant colours
+/// (Amber Core seek blend), or null when unreadable.
+Future<(CoverRgb, CoverRgb)?> extractTwoDominantColours(File file,
+    {int maxBytes = coverColourMaxBytes}) async {
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    final int length = await file.length();
+    if (length <= 0 || length > maxBytes) return null;
+    final Uint8List bytes = await file.readAsBytes();
+    if (bytes.isEmpty) return null;
+    codec = await ui.instantiateImageCodec(bytes,
+        targetWidth: 32, targetHeight: 32, allowUpscaling: false);
+    final ui.FrameInfo frame = await codec.getNextFrame();
+    image = frame.image;
+    final ByteData? data =
+        await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) return null;
+    return twoDominantFromRgba(data.buffer.asUint8List());
+  } catch (_) {
+    return null;
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+  }
+}
+
+/// Per-track two-colour cache for the Amber Core seek bar.
+class CoverColourPairCache {
+  CoverColourPairCache({this.capacity = 96});
+  static final CoverColourPairCache instance = CoverColourPairCache();
+  final int capacity;
+  final Map<String, Future<(CoverRgb, CoverRgb)?>> _entries = {};
+
+  Future<(CoverRgb, CoverRgb)?> pairFor({
+    required String trackId,
+    String? artworkPath,
+    String? artworkUrl,
+  }) {
+    final key = CoverColourCache.keyFor(
+        trackId: trackId, artworkPath: artworkPath, artworkUrl: artworkUrl);
+    final existing = _entries.remove(key);
+    if (existing != null) {
+      _entries[key] = existing;
+      return existing;
+    }
+    final file =
+        localArtworkFile(artworkPath: artworkPath, artworkUrl: artworkUrl);
+    final future = file == null
+        ? Future<(CoverRgb, CoverRgb)?>.value(null)
+        : extractTwoDominantColours(file);
+    _entries[key] = future;
+    while (_entries.length > capacity) {
+      _entries.remove(_entries.keys.first);
+    }
+    return future;
   }
 }

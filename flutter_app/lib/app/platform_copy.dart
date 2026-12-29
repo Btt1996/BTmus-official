@@ -35,7 +35,7 @@ class PlatformCopy {
 
   /// App version named in network User-Agents. Kept in step with
   /// `UpdateService.currentVersion` and pubspec (4.3.1).
-  static const String appVersion = '4.3.1';
+  static const String appVersion = '4.4.0';
 
   /// Platform-derived User-Agent, e.g. `BttMusic/3.2.0 (Android;
   /// Flutter)`. Never claims a platform the build is not running on.

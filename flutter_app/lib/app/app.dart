@@ -17,6 +17,7 @@ import 'package:btmu/app/sea/living_sea.dart';
 import 'package:btmu/app/shell/opening_lockup.dart';
 import 'package:btmu/app/user_name.dart';
 import 'package:btmu/app/sharbon/charbon_ink_overlay.dart';
+import 'package:btmu/app/sharbon/sharbon_signals.dart';
 import 'package:btmu/app/sharbon/sharbon_engine.dart' show SharbonModSettings;
 import 'package:btmu/app/sharbon/sharbon_overlay.dart' show sharbonModSettings;
 import 'package:btmu/core/deep_link.dart';
@@ -515,7 +516,19 @@ class _ChromeRouteObserver extends NavigatorObserver {
         }
       }
     }
+    // Charbon never on clickables: any sheet/menu/dialog on top
+    // (except the player itself) hides him until it closes.
+    final sheetUp = !up &&
+        _stack.isNotEmpty &&
+        (_stack.last is ModalBottomSheetRoute ||
+            _stack.last is DialogRoute ||
+            _stack.last is PopupRoute);
     if (playerSheetUp.value != up) playerSheetUp.value = up;
+    if (charbonSheetUp.value != sheetUp) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        charbonSheetUp.value = sheetUp;
+      });
+    }
   }
 
   @override

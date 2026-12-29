@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../perf/resource_mode.dart';
+import 'sharbon_signals.dart';
 
 /// Charbon ink (Attempt 3) — Ahmed audit 2026-12-25, items 8 + 17.
 /// Persepolis-style black silhouette living on the app screens:
@@ -1045,6 +1046,19 @@ class _CharbonInkOverlayState extends State<CharbonInkOverlay>
 
   @override
   Widget build(BuildContext context) {
+    // Ahmed 2026-12-29: never on top of clickables — while a sheet,
+    // menu or dialog is open he is gone completely (no cover, no
+    // tap blocking); he returns when it closes.
+    return ValueListenableBuilder<bool>(
+      valueListenable: charbonSheetUp,
+      builder: (context, sheetUp, _) {
+        if (sheetUp) return const SizedBox.shrink();
+        return _buildCat(context);
+      },
+    );
+  }
+
+  Widget _buildCat(BuildContext context) {
     final clip = _clip;
     if (clip == null || _phase == _Phase.gone) {
       return const SizedBox.shrink();

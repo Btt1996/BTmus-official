@@ -25,7 +25,8 @@ import 'package:flutter/material.dart';
 enum BttThemeVariant {
   signature,
   mono,
-  aurora;
+  aurora,
+  amberCore;
 
   String get id => name;
 
@@ -33,6 +34,7 @@ enum BttThemeVariant {
         BttThemeVariant.signature => 'BT Sea',
         BttThemeVariant.mono => 'Mono',
         BttThemeVariant.aurora => 'Aurora',
+        BttThemeVariant.amberCore => 'Amber Core',
       };
 
   String get description => switch (this) {
@@ -42,6 +44,8 @@ enum BttThemeVariant {
           'Black & white. No hue, squarer cards, tighter lists — minimal and flat.',
         BttThemeVariant.aurora =>
           'Warm plum dark with an amber → rose gradient, rounder cards, roomier lists.',
+        BttThemeVariant.amberCore =>
+          'Full-cover player dissolving into the song colour, symbol-only controls, clean Sora list. Old themes stay one tap away.',
       };
 
   static BttThemeVariant fromId(String? id) {
@@ -269,8 +273,45 @@ const BttThemeTokens auroraTokens = BttThemeTokens(
   listDensity: VisualDensity.comfortable,
 );
 
+/// Amber Core (4.4.0, Ahmed 2026-12-29): warm dark-neutral field,
+/// amber core accent into crimson, ivory text. The player/library
+/// layouts branch on this variant; BT Sea/Mono/Aurora are untouched
+/// and remain selectable exactly as before.
+const BttThemeTokens amberCoreTokens = BttThemeTokens(
+  variant: BttThemeVariant.amberCore,
+  bgObsidian: Color(0xFF17130F),
+  bgElevated: Color(0xFF1E1913),
+  bgCard: Color(0xFF241D15),
+  bgCardHighlight: Color(0xFF2E2519),
+  borderSubtle: Color(0x1FFFFFFF),
+  borderStrong: Color(0x33FFFFFF),
+  accentViolet: Color(0xFFF59E0B),
+  accentMagenta: Color(0xFFD97706),
+  accentPink: Color(0xFFFBBF24),
+  accentGradient: LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFFFBBF24), Color(0xFFF59E0B), Color(0xFF8B192E)],
+  ),
+  glassSurface: Color(0x0FFFFFFF),
+  gold: Color(0xFFFBBF24),
+  goldDeep: Color(0xFFD97706),
+  goldBright: Color(0xFFFDE68A),
+  silk: Color(0xFF3A2410),
+  plum: Color(0xFF2E1A12),
+  success: Color(0xFF34D399),
+  textPrimary: Color(0xFFFAF6EE),
+  textSecondary: Color(0xFFD8CBB8),
+  textMuted: Color(0xFFA89880),
+  danger: Color(0xFFEF4444),
+  warning: Color(0xFFFBBF24),
+  cardRadius: 18,
+  listDensity: VisualDensity.standard,
+);
+
 BttThemeTokens tokensFor(BttThemeVariant variant) => switch (variant) {
       BttThemeVariant.signature => signatureTokens,
       BttThemeVariant.mono => monoTokens,
       BttThemeVariant.aurora => auroraTokens,
+      BttThemeVariant.amberCore => amberCoreTokens,
     };

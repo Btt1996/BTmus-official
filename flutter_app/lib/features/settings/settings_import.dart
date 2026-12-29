@@ -66,7 +66,7 @@ class SettingsImport {
     'fontScope': ('btmus_font_scope', {'whole', 'small', 'big'}),
     'themeVariant': (
       'btmu_theme_variant',
-      {'signature', 'mono', 'aurora'}
+      {'signature', 'mono', 'aurora', 'amberCore'}
     ),
     'remixMode': (
       'btmu_remix_mode',

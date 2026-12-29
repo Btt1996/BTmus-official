@@ -131,11 +131,9 @@ void main() {
     expect(logo.bottom, lessThanOrEqualTo(back.top));
     expect(logo.left, 14);
 
-    // All three mode buttons + RAM chip live inside the row.
+    // One mode button (cycles Light/Dark/System) + RAM chip in row.
     for (final key in [
-      'theme-light-button',
-      'theme-dark-button',
-      'theme-system-button',
+      'theme-mode-button',
       'ram-chip',
     ]) {
       final rect = t.getRect(find.byKey(ValueKey(key)));
@@ -164,15 +162,10 @@ void main() {
       expect(ram.right, lessThanOrEqualTo(width), reason: 'width $width');
       expect(logo.right, lessThan(ram.left),
           reason: 'lockup and controls never collide at $width');
-      for (final key in [
-        'theme-light-button',
-        'theme-dark-button',
-        'theme-system-button',
-      ]) {
-        final rect = t.getRect(find.byKey(ValueKey(key)));
-        expect(rect.width, 36, reason: '$key at $width');
-        expect(rect.height, 36, reason: '$key at $width');
-      }
+      final modeRect =
+          t.getRect(find.byKey(const ValueKey('theme-mode-button')));
+      expect(modeRect.width, 40, reason: 'mode button at $width');
+      expect(modeRect.height, 40, reason: 'mode button at $width');
       await t.pumpWidget(const SizedBox());
     }
 

@@ -72,6 +72,9 @@ Future<void> main() async {
     for (final (family, asset) in [
       ('PlusJakartaSans', 'ci/fonts/PlusJakartaSans.ttf.b64'),
       ('btfontbeja', 'ci/fonts/btfontbeja-Bold.ttf.b64'),
+      // Sora (Amber Core library titles, Ahmed chose 2026-12-29;
+      // SIL OFL 1.1, same base64 route as the fonts above).
+      ('Sora', 'ci/fonts/Sora.ttf.b64'),
     ]) {
       try {
         final b64 = await rootBundle.loadString(asset);

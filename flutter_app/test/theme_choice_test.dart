@@ -12,17 +12,17 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('BtThemeChoice cycling', () {
-    test('tap order is dark -> light -> system -> dark', () {
-      expect(BtThemeChoice.nextChoice('dark'), 'light');
-      expect(BtThemeChoice.nextChoice('light'), 'system');
-      expect(BtThemeChoice.nextChoice('system'), 'dark');
+    test('tap order is light -> dark -> system -> light', () {
+      expect(BtThemeChoice.nextChoice('light'), 'dark');
+      expect(BtThemeChoice.nextChoice('dark'), 'system');
+      expect(BtThemeChoice.nextChoice('system'), 'light');
     });
 
     test('unknown values normalize to dark and cycle from there', () {
       expect(BtThemeChoice.normalize(null), 'dark');
       expect(BtThemeChoice.normalize(''), 'dark');
       expect(BtThemeChoice.normalize('sepia'), 'dark');
-      expect(BtThemeChoice.nextChoice('sepia'), 'light');
+      expect(BtThemeChoice.nextChoice('sepia'), 'system');
     });
   });
 
@@ -54,9 +54,9 @@ void main() {
 
     test('cycle advances and persists each state', () async {
       await BtThemeChoice.cycle();
-      expect(BtThemeChoice.choice.value, 'light');
-      await BtThemeChoice.cycle();
       expect(BtThemeChoice.choice.value, 'system');
+      await BtThemeChoice.cycle();
+      expect(BtThemeChoice.choice.value, 'light');
       await BtThemeChoice.cycle();
       expect(BtThemeChoice.choice.value, 'dark');
 

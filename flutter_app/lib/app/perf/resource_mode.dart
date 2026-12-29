@@ -247,8 +247,9 @@ class BtThemeChoice {
   static const String light = 'light';
   static const String system = 'system';
 
-  /// Tap-cycle order: moon -> sun -> half-and-half -> moon.
-  static const List<String> cycleOrder = [dark, light, system];
+  /// Tap-cycle order (Ahmed 2026-12-29, one button in ALL themes):
+  /// sun (light) -> moon (dark) -> half (system) -> sun.
+  static const List<String> cycleOrder = [light, dark, system];
 
   static final ValueNotifier<String> choice =
       ValueNotifier<String>(dark);

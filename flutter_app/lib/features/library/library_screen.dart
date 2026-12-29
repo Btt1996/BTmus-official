@@ -34,6 +34,7 @@ import 'package:btmu/features/cloud_provider/cloud_provider_ui.dart';
 import 'package:btmu/app/platform_copy.dart';
 import 'package:btmu/app/providers/app_providers.dart';
 import 'package:btmu/app/theme/btt_theme.dart';
+import 'package:btmu/app/theme/btt_theme_variant.dart';
 import 'package:btmu/app/theme/bt_flow_tokens.dart';
 import 'package:btmu/app/widgets/bt_flow_controls.dart';
 import 'package:btmu/app/widgets/btt_artwork.dart';
@@ -114,6 +115,10 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  /// Amber Core (4.4.0): new library only under that theme; old
+  /// themes keep floating islands + full segment set untouched.
+  bool get _amber =>
+      ref.watch(themeVariantProvider) == BttThemeVariant.amberCore;
   final _searchController = TextEditingController();
   String _searchQuery = '';
   bool _importing = false;
@@ -326,7 +331,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final segment = ref.watch(librarySegmentProvider);
+    var segment = ref.watch(librarySegmentProvider);
+    // Amber Core has no Artists/Albums tabs; if the old theme left
+    // one of those selected, show All instead of a dead segment.
+    if (_amber && (segment == 'Artists' || segment == 'Albums')) {
+      segment = 'Tracks';
+    }
     final tracksAsync = ref.watch(libraryTracksProvider);
     final stats = ref.watch(storageStatsProvider).valueOrNull;
     final handler = ref.watch(audioHandlerProvider);
@@ -352,6 +362,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 padding: const EdgeInsets.fromLTRB(24, 18, 24, 6),
                 child: header,
               ),
+              if (_amber)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+                  child: InkWell(
+                    key: const ValueKey('amber-favourites-playlist'),
+                    onTap: () => ref
+                        .read(librarySegmentProvider.notifier)
+                        .state = 'Favorites',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.favorite_rounded,
+                            size: 22, color: Color(0xFFE5484D)),
+                        const SizedBox(width: 16),
+                        Text('Favourites',
+                            style: TextStyle(
+                                fontFamily: 'Sora',
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w600,
+                                color: BttColors.textPrimary)),
+                      ],
+                    ),
+                  ),
+                ),
               const Expanded(child: PlaylistsBody(bottomPadding: 196)),
             ],
           ),
@@ -516,7 +549,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              'Floating islands',
+              _amber ? 'Your songs' : 'Floating islands',
               style: theme.displayLarge?.copyWith(
                 fontSize: 44,
                 height: 0.98,
@@ -526,8 +559,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
+        if (!_amber) const SizedBox(height: 8),
+        if (!_amber)
+          Text(
           'Every song its own liquid island.\n'
           'Yours, on your phone, forever.',
           style: theme.bodyMedium?.copyWith(
@@ -535,7 +569,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             height: 1.45,
             color: BttColors.textPrimary.withValues(alpha: 0.66),
           ),
-        ),
+          ),
         const SizedBox(height: 18),
         // Search + import + Settings, compact glass below the headline.
         Row(
@@ -609,36 +643,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+        if (_amber)
+          Row(
             children: [
-              for (var i = 0; i < _segments.length; i++) ...[
-                _chip(context, _segments[i].$2,
-                    index: i, selected: segment == _segments[i].$1, onTap: () {
-                  final value = _segments[i].$1;
-                  if (value != 'Tracks' &&
-                      value != 'Favorites' &&
-                      value != 'Recent') {
-                    _selecting = false;
-                    _selectedIds.clear();
-                  }
-                  ref.read(librarySegmentProvider.notifier).state = value;
-                }),
-                const SizedBox(width: 8),
+              for (final (value, label) in const [
+                ('Tracks', 'All'),
+                ('Playlists', 'Playlist'),
+                ('Recent', 'Recently added'),
+              ]) ...[
+                _AmberTab(
+                  label: label,
+                  // Favourites lives inside Playlist: its list keeps
+                  // the Playlist tab lit.
+                  selected: segment == value ||
+                      (value == 'Playlists' && segment == 'Favorites'),
+                  onTap: () {
+                    if (value == 'Playlists') {
+                      _selecting = false;
+                      _selectedIds.clear();
+                    }
+                    ref.read(librarySegmentProvider.notifier).state = value;
+                  },
+                ),
+                const SizedBox(width: 26),
               ],
-              // Multi-select entry (Ahmed, 2026-12-25): select many
-              // songs, add them to a playlist together.
+              const Spacer(),
               if (segment == 'Tracks' ||
                   segment == 'Favorites' ||
                   segment == 'Recent')
-                BtFlowPillButton(
-                  label: _selecting ? 'Done' : 'Select',
-                  icon: _selecting
-                      ? Icons.check_rounded
-                      : Icons.checklist_rounded,
-                  compact: true,
-                  filled: _selecting,
+                TextButton(
                   onPressed: () {
                     if (_selecting) {
                       _exitSelecting();
@@ -646,10 +679,56 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       setState(() => _selecting = true);
                     }
                   },
+                  child: Text(_selecting ? 'Done' : 'Select',
+                      style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: BttColors.textPrimary
+                              .withValues(alpha: 0.75))),
                 ),
             ],
+          )
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < _segments.length; i++) ...[
+                  _chip(context, _segments[i].$2,
+                      index: i, selected: segment == _segments[i].$1, onTap: () {
+                    final value = _segments[i].$1;
+                    if (value != 'Tracks' &&
+                        value != 'Favorites' &&
+                        value != 'Recent') {
+                      _selecting = false;
+                      _selectedIds.clear();
+                    }
+                    ref.read(librarySegmentProvider.notifier).state = value;
+                  }),
+                  const SizedBox(width: 8),
+                ],
+                if (segment == 'Tracks' ||
+                    segment == 'Favorites' ||
+                    segment == 'Recent')
+                  BtFlowPillButton(
+                    label: _selecting ? 'Done' : 'Select',
+                    icon: _selecting
+                        ? Icons.check_rounded
+                        : Icons.checklist_rounded,
+                    compact: true,
+                    filled: _selecting,
+                    onPressed: () {
+                      if (_selecting) {
+                        _exitSelecting();
+                      } else {
+                        setState(() => _selecting = true);
+                      }
+                    },
+                  ),
+              ],
+            ),
           ),
-        ),
         if (duplicates > 0) ...[
           const SizedBox(height: 10),
           Text(
@@ -774,7 +853,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   child: StaggeredEntrance(
                 index: idx,
                 key: ValueKey(t.id),
-                child: _IslandRow(
+                child: _AmberAwareRow(
+                  amber: _amber,
                   index: idx,
                   artworkPath: t.artworkPath,
                   artworkUrl: t.artworkUrl,
@@ -802,10 +882,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             // tap adds THIS song to a playlist.
                             // Item 13: BT oil plus, mostly white,
                             // no animation.
-                            BtOilPlusButton(
-                              semanticLabel: 'Add ${t.title} to playlist',
-                              onPressed: () => _addToPlaylist([t]),
-                            ),
+                            if (_amber)
+                              IconButton(
+                                tooltip: 'Add ${t.title} to playlist',
+                                onPressed: () => _addToPlaylist([t]),
+                                icon: Icon(Icons.add_rounded,
+                                    size: 24,
+                                    color: BttColors.textPrimary
+                                        .withValues(alpha: 0.85)),
+                              )
+                            else
+                              BtOilPlusButton(
+                                semanticLabel:
+                                    'Add ${t.title} to playlist',
+                                onPressed: () => _addToPlaylist([t]),
+                              ),
                           ],
                         ),
                   onTap: _selecting

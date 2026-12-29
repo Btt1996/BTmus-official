@@ -148,52 +148,37 @@ void main() {
     }
   });
 
-  // Audit item 7: THREE separate mode buttons, each directly
-  // setting its mode (no cycling), persisted via BtThemeChoice.
-  testWidgets('three mode buttons set light/dark/system directly', (t) async {
+  // Ahmed 2026-12-29: ONE mode button in all themes, only the
+  // current symbol shows, press cycles Light -> Dark -> System.
+  testWidgets('one mode button cycles light/dark/system', (t) async {
     final semantics = t.ensureSemantics();
+    BtThemeChoice.choice.value = BtThemeChoice.light;
     await t.pumpWidget(_headerApp(reduce: true));
-    expect(find.byKey(const ValueKey('theme-light-button')), findsOneWidget);
-    expect(find.byKey(const ValueKey('theme-dark-button')), findsOneWidget);
-    expect(find.byKey(const ValueKey('theme-system-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-mode-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-light-button')), findsNothing);
+    expect(find.byKey(const ValueKey('theme-dark-button')), findsNothing);
+    expect(find.byKey(const ValueKey('theme-system-button')), findsNothing);
     expect(find.byKey(const ValueKey('ram-chip')), findsOneWidget);
-    // Semantic labels name each mode.
-    expect(find.bySemanticsLabel('Light mode'), findsOneWidget);
-    expect(find.bySemanticsLabel('Dark mode'), findsOneWidget);
-    expect(find.bySemanticsLabel('Custom (system) mode'), findsOneWidget);
+    expect(find.bySemanticsLabel('Light mode. Tap to change mode'),
+        findsOneWidget);
 
-    bool selected(String key) {
-      final semantics = t.widget<Semantics>(
-        find
-            .ancestor(
-              of: find.byKey(ValueKey(key)),
-              matching: find.byType(Semantics),
-            )
-            .first,
-      );
-      return semantics.properties.selected ?? false;
-    }
-
-    expect(selected('theme-dark-button'), isTrue);
-    expect(selected('theme-light-button'), isFalse);
-
-    await t.tap(find.byKey(const ValueKey('theme-light-button')));
-    await t.pump();
-    expect(BtThemeChoice.choice.value, 'light');
-    expect(selected('theme-light-button'), isTrue);
-    expect(selected('theme-dark-button'), isFalse);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(BtThemeChoice.prefsKey), 'light');
-
-    await t.tap(find.byKey(const ValueKey('theme-system-button')));
-    await t.pump();
-    expect(BtThemeChoice.choice.value, 'system');
-    expect(selected('theme-system-button'), isTrue);
-
-    await t.tap(find.byKey(const ValueKey('theme-dark-button')));
+    await t.tap(find.byKey(const ValueKey('theme-mode-button')));
     await t.pump();
     expect(BtThemeChoice.choice.value, 'dark');
-    expect(selected('theme-dark-button'), isTrue);
+    expect(find.bySemanticsLabel('Dark mode. Tap to change mode'),
+        findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(BtThemeChoice.prefsKey), 'dark');
+
+    await t.tap(find.byKey(const ValueKey('theme-mode-button')));
+    await t.pump();
+    expect(BtThemeChoice.choice.value, 'system');
+    expect(find.bySemanticsLabel('System mode. Tap to change mode'),
+        findsOneWidget);
+
+    await t.tap(find.byKey(const ValueKey('theme-mode-button')));
+    await t.pump();
+    expect(BtThemeChoice.choice.value, 'light');
     semantics.dispose();
   });
 }
