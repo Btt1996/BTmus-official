@@ -2,7 +2,7 @@ name: Btmus iOS Build & IPA
 
 on:
   push:
-    branches: [ v4.0, btmus-dazzling-2026-12-25, btmus-4.3.0-2026-12-27, btmus-4.3.1-2026-12-27 ]
+    branches: [ v4.0, btmus-dazzling-2026-12-25, btmus-4.3.0-2026-12-27, btmus-4.3.1-2026-12-27, btmus-4.4.0-2026-12-29 ]
     paths:
       - 'flutter_app/**'
       - '.github/workflows/flutter-ios-ipa.yml'
@@ -111,10 +111,10 @@ jobs:
           mkdir -p build/ios/unsigned_ipa/Payload
           cp -r build/ios/iphoneos/Runner.app build/ios/unsigned_ipa/Payload/
           cd build/ios/unsigned_ipa
-          zip -r ../btmu-4.3.1-unsigned.ipa Payload
+          zip -r ../btmu-4.4.0-unsigned.ipa Payload
       - name: Verify Unsigned IPA Artifact
         run: |
-          IPA_PATH="build/ios/btmu-4.3.1-unsigned.ipa"
+          IPA_PATH="build/ios/btmu-4.4.0-unsigned.ipa"
           APP_PATH="build/ios/unsigned_ipa/Payload/Runner.app"
           test -f "$IPA_PATH" || { echo "IPA missing: $IPA_PATH"; exit 1; }
           lipo -info "$APP_PATH/Runner" | grep -q "arm64" || { echo "Runner binary is not arm64"; exit 1; }
@@ -124,12 +124,12 @@ jobs:
           ! echo "$VTOOL_OUT" | grep -qE '^ *platform (IOSSIMULATOR|7)$' || { echo "Runner is a simulator build, not a device build"; exit 1; }
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist")
           SHORT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist")
-          test "$SHORT_VERSION" = "4.3.1" || { echo "Version mismatch: $SHORT_VERSION"; exit 1; }
+          test "$SHORT_VERSION" = "4.4.0" || { echo "Version mismatch: $SHORT_VERSION"; exit 1; }
           test "$BUNDLE_ID" = "com.ahmed.btmu" || { echo "Bundle id mismatch: $BUNDLE_ID"; exit 1; }
           unzip -l "$IPA_PATH" | grep -q "Payload/Runner.app" || { echo "IPA has no Payload/Runner.app"; exit 1; }
           # Item 11: BTmus must appear in the iOS share sheet for audio
           # and video. The appex must be embedded in the IPA, carry the
-          # BTmus display name and icon, match version 4.3.1/46, and
+          # BTmus display name and icon, match version 4.4.0/47, and
           # its activation rule must claim public.audio + public.movie
           # (the old dict form had Movie count 0 and no audio at all).
           APPEX="$APP_PATH/PlugIns/ShareExtension.appex"
@@ -141,8 +141,8 @@ jobs:
           test "$EXT_NAME" = "BTmus" || { echo "Extension display name is '$EXT_NAME', not BTmus"; exit 1; }
           EXT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APPEX/Info.plist")
           EXT_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APPEX/Info.plist")
-          test "$EXT_VERSION" = "4.3.1" || { echo "Extension version mismatch: $EXT_VERSION"; exit 1; }
-          test "$EXT_BUILD" = "46" || { echo "Extension build mismatch: $EXT_BUILD"; exit 1; }
+          test "$EXT_VERSION" = "4.4.0" || { echo "Extension version mismatch: $EXT_VERSION"; exit 1; }
+          test "$EXT_BUILD" = "47" || { echo "Extension build mismatch: $EXT_BUILD"; exit 1; }
           RULE=$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionAttributes:NSExtensionActivationRule" "$APPEX/Info.plist")
           echo "ShareExtension activation rule: $RULE"
           echo "$RULE" | grep -q 'public.audio' || { echo "Activation rule does not claim public.audio"; exit 1; }
@@ -151,10 +151,10 @@ jobs:
           if [ ! -f "$APPEX/Assets.car" ] && ! ls "$APPEX"/AppIcon*.png >/dev/null 2>&1; then
             echo "ShareExtension.appex has no BTmus icon (no Assets.car, no AppIcon png)"; exit 1
           fi
-          echo "Unsigned IPA verified: $IPA_PATH ($BUNDLE_ID, arm64, iOS platform, ShareExtension BTmus 4.3.1/46 audio+movie)"
+          echo "Unsigned IPA verified: $IPA_PATH ($BUNDLE_ID, arm64, iOS platform, ShareExtension BTmus 4.4.0/47 audio+movie)"
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: btmu-unsigned-ipa
-          path: flutter_app/build/ios/btmu-4.3.1-unsigned.ipa
+          path: flutter_app/build/ios/btmu-4.4.0-unsigned.ipa
           if-no-files-found: error
