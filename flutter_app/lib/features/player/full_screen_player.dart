@@ -2223,3 +2223,68 @@ class _VolumeRingPainter extends CustomPainter {
       old.trackColor != trackColor ||
       old.amber != amber;
 }
+
+/// Amber Core full-cover background: artwork fills the player,
+/// fades a little at the top, clear real image in the centre, then
+/// dissolves through blur into the cover's own colour below. The
+/// background is always born from the song cover.
+class _AmberCoverBackground extends StatelessWidget {
+  final Track track;
+  final (Color, Color)? pair;
+
+  const _AmberCoverBackground({required this.track, required this.pair});
+
+  Widget _image() {
+    final path = track.artworkPath;
+    if (path != null && path.isNotEmpty && File(path).existsSync()) {
+      return Image.file(File(path), fit: BoxFit.cover);
+    }
+    final url = track.artworkUrl;
+    if (url != null && url.isNotEmpty) {
+      return Image.network(url, fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.expand());
+    }
+    return const SizedBox.expand();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final deep = pair?.$2 ?? const Color(0xFF17130F);
+    final warm = pair?.$1 ?? const Color(0xFF8B192E);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: deep),
+        // Clear cover, whole composition, upper-centre.
+        Positioned.fill(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: FractionallySizedBox(
+              heightFactor: 0.66,
+              widthFactor: 1,
+              child: _image(),
+            ),
+          ),
+        ),
+        // Three-part fade: a little at top, clear centre, dissolve
+        // into the cover colour toward the bottom.
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                deep.withValues(alpha: 0.38),
+                deep.withValues(alpha: 0),
+                deep.withValues(alpha: 0),
+                Color.lerp(warm, deep, 0.55)!.withValues(alpha: 0.72),
+                deep,
+              ],
+              stops: const [0, 0.16, 0.44, 0.68, 0.86],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

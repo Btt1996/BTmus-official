@@ -1271,3 +1271,178 @@ class _BtIdentityChip extends StatelessWidget {
     );
   }
 }
+
+/// Amber Core tab: word only, selected ivory with a small red mark
+/// underneath, unselected muted. No pill, no box.
+class _AmberTab extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _AmberTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Sora',
+                fontSize: 15,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? BttColors.textPrimary
+                    : BttColors.textPrimary.withValues(alpha: 0.55),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              width: selected ? 22 : 0,
+              height: 3,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE5484D),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Amber Core row wrapper: old themes keep the floating island row
+/// exactly; Amber Core is a clean list row — small cover with a tiny
+/// edge fade into the background, title stepped away in Sora, no
+/// divider, no row blending (blending is player-only).
+class _AmberAwareRow extends StatelessWidget {
+  final bool amber;
+  final int index;
+  final String? artworkPath;
+  final String? artworkUrl;
+  final String seed;
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool selected;
+
+  const _AmberAwareRow({
+    required this.amber,
+    required this.index,
+    required this.artworkPath,
+    required this.artworkUrl,
+    required this.seed,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    required this.onTap,
+    this.onLongPress,
+    this.selected = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!amber) {
+      return _IslandRow(
+        index: index,
+        artworkPath: artworkPath,
+        artworkUrl: artworkUrl,
+        seed: seed,
+        title: title,
+        subtitle: subtitle,
+        trailing: trailing,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        selected: selected,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 13),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            decoration: selected
+                ? BoxDecoration(
+                    color: const Color(0xFFE5484D).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(18),
+                  )
+                : null,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+            child: Row(
+              children: [
+                // Tiny edge fade: cover melts a bit into background.
+                ShaderMask(
+                  shaderCallback: (rect) => const RadialGradient(
+                    radius: 0.72,
+                    colors: [Colors.white, Colors.white, Colors.transparent],
+                    stops: [0, 0.82, 1],
+                  ).createShader(rect),
+                  blendMode: BlendMode.dstIn,
+                  child: BttArtwork(
+                    artworkPath: artworkPath,
+                    artworkUrl: artworkUrl,
+                    seed: seed,
+                    size: 56,
+                    radius: 14,
+                  ),
+                ),
+                const SizedBox(width: 20),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Sora',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: BttColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12.5,
+                          color:
+                              BttColors.textPrimary.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                trailing,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
