@@ -2237,7 +2237,8 @@ class _AmberCoverBackground extends StatelessWidget {
   Widget _image() {
     final path = track.artworkPath;
     if (path != null && path.isNotEmpty && File(path).existsSync()) {
-      return Image.file(File(path), fit: BoxFit.cover);
+      return Image.file(File(path), fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.expand());
     }
     final url = track.artworkUrl;
     if (url != null && url.isNotEmpty) {
